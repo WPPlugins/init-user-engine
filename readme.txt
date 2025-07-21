@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -27,7 +27,9 @@ What you get:
 - Custom avatar support with upload & preview modal
 - Send custom notifications to selected users or all members from wp-admin
 
-This plugin is the core user system behind the **Init Plugin Suite** – optimized for frontend-first interaction, extensibility, and real-time gamification.
+This plugin is the core user system behind the [Init Plugin Suite](https://en.inithtml.com/init-plugin-suite-minimalist-powerful-and-free-wordpress-plugins/) – optimized for frontend-first interaction, extensibility, and real-time gamification.
+
+GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https://github.com/brokensmile2103/init-user-engine)
 
 == Features ==
 
@@ -106,7 +108,7 @@ This plugin is the core user system behind the **Init Plugin Suite** – optimiz
 
 **Base:** `/wp-json/inituser/v1/`
 
-- `POST /register` – Create a new user account
+- `POST /register` – Create a new user account  
 - `POST /checkin` – Daily check-in  
 - `POST /claim-reward` – Claim reward after online duration  
 - `GET  /transactions` – Get coin/cash transaction log  
@@ -119,7 +121,9 @@ This plugin is the core user system behind the **Init Plugin Suite** – optimiz
 - `POST /vip/purchase` – Purchase VIP package  
 - `GET  /referral-log` – Get referral history  
 - `POST /avatar` – Upload new avatar  
-- `POST /avatar/remove` – Remove custom avatar and revert to default   
+- `POST /avatar/remove` – Remove custom avatar and revert to default  
+- `GET  /profile/me` – Get current user profile  
+- `POST /profile/update` – Update profile information
 
 == Frequently Asked Questions ==
 
@@ -142,6 +146,13 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.0.2 – July 21, 2025 =
+- Added Edit Profile modal with support for display name, bio, password, social links, website, and gender
+- Built REST API endpoints for fetching and updating user profile
+- Created Admin Top-up tool for Coins and Cash
+- Supports selecting specific users or sending to all members
+- Logs transaction and sends inbox notification upon top-up
 
 = 1.0.1 – July 8, 2025 =
 - Added full registration module for guest users
