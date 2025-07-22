@@ -773,3 +773,18 @@ msgstr "Chuỗi điểm danh của bạn đã đạt %d ngày!"
 
 msgid "Your consistency is impressive! We just sent you a bonus reward."
 msgstr "Sự kiên trì của bạn thật ấn tượng! Chúng tôi vừa gửi phần thưởng thêm cho bạn."
+
+msgid "What is %d plus %d?"
+msgstr "Tổng của %d và %d là gì?"
+
+msgid "What is %d minus %d?"
+msgstr "%d trừ %d bằng bao nhiêu?"
+
+msgid "What is %d times %d?"
+msgstr "%d nhân %d bằng bao nhiêu?"
+
+msgid "Loading..."
+msgstr "Đang tải..."
+
+msgid "Type your answer here"
+msgstr "Nhập câu trả lời của bạn"

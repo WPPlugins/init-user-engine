@@ -14,6 +14,13 @@ function init_plugin_suite_user_engine_register_rest_routes() {
         'permission_callback' => '__return_true',
     ]);
 
+    // GET /captcha – Tạo captcha đơn giản
+    register_rest_route( $namespace, '/captcha', [
+        'methods'  => 'GET',
+        'callback' => 'init_plugin_suite_user_engine_api_get_captcha',
+        'permission_callback' => '__return_true',
+    ]);
+
     // POST /checkin – Điểm danh hằng ngày
     register_rest_route( $namespace, '/checkin', [
         'methods'             => 'POST',
@@ -135,6 +142,17 @@ function init_plugin_suite_user_engine_api_register_user( WP_REST_Request $reque
     $email    = sanitize_email( $data['email'] ?? '' );
     $password = $data['password'] ?? '';
 
+    $captcha_token  = sanitize_text_field( $data['captcha_token'] ?? '' );
+    $captcha_answer = intval( $data['captcha_answer'] ?? 0 );
+    $captcha_key    = 'iue_captcha_' . md5($_SERVER['REMOTE_ADDR'] . $captcha_token);
+    $expected       = get_transient($captcha_key);
+
+    if ( false === $expected || intval($expected) !== $captcha_answer ) {
+        return new WP_Error( 'captcha_failed', __( 'Captcha validation failed.', 'init-user-engine' ), [ 'status' => 400 ] );
+    }
+
+    delete_transient($captcha_key);
+
     // Validate dữ liệu
     if ( strlen( $username ) < 3 ) {
         return new WP_Error( 'invalid_username', __( 'Username must be at least 3 characters.', 'init-user-engine' ), [ 'status' => 400 ] );
@@ -188,6 +206,56 @@ function init_plugin_suite_user_engine_api_register_user( WP_REST_Request $reque
         'status'  => 'registered',
         'message' => __( 'Registration successful. You can now log in.', 'init-user-engine' ),
     ], 200 );
+}
+
+// Captcha
+function init_plugin_suite_user_engine_api_get_captcha() {
+    $mode = rand(0, 1); // 0: toán học ký hiệu, 1: ngôn ngữ tự nhiên
+
+    if ( $mode === 0 ) {
+        $ops = ['+', '-', '×'];
+        $op = $ops[ array_rand($ops) ];
+        $a = rand(2, 9);
+        $b = rand(2, 9);
+        if ( $op === '-' && $b > $a ) [$a, $b] = [$b, $a];
+
+        $answer = match($op) {
+            '+' => $a + $b,
+            '-' => $a - $b,
+            '×' => $a * $b,
+        };
+
+        $question = sprintf( __( '%d %s %d = ?', 'init-user-engine' ), $a, $op, $b );
+
+    } else {
+        $ops = ['plus', 'minus', 'times'];
+        $op = $ops[ array_rand($ops) ];
+        $a = rand(2, 9);
+        $b = rand(2, 9);
+        if ( $op === 'minus' && $b > $a ) [$a, $b] = [$b, $a];
+
+        $answer = match($op) {
+            'plus'  => $a + $b,
+            'minus' => $a - $b,
+            'times' => $a * $b,
+        };
+
+        $question = match($op) {
+            'plus'  => sprintf( __( 'What is %d plus %d?', 'init-user-engine' ), $a, $b ),
+            'minus' => sprintf( __( 'What is %d minus %d?', 'init-user-engine' ), $a, $b ),
+            'times' => sprintf( __( 'What is %d times %d?', 'init-user-engine' ), $a, $b ),
+        };
+    }
+
+    $token = wp_generate_password(12, false, false);
+    $ip    = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
+    $key   = 'iue_captcha_' . md5($ip . $token);
+    set_transient($key, $answer, 10 * MINUTE_IN_SECONDS);
+
+    return [
+        'question' => $question,
+        'token'    => $token,
+    ];
 }
 
 // Handle daily check-in, reward EXP/coin, update streak and milestones
@@ -544,6 +612,11 @@ function init_plugin_suite_user_engine_api_update_profile( WP_REST_Request $requ
     }
 
     $data = $request->get_json_params();
+
+    $honeypot = sanitize_text_field( $data['iue_hp'] ?? '' );
+    if ( ! empty($honeypot) ) {
+        return new WP_Error( 'spam_detected', __( 'Spam detected.', 'init-user-engine' ), [ 'status' => 400 ] );
+    }
 
     $display_name = sanitize_text_field( $data['display_name'] ?? '' );
     $bio          = sanitize_textarea_field( $data['bio'] ?? '' );

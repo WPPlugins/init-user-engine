@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -146,6 +146,14 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.0.3 – July 22, 2025 =
+- Secured the `/register` endpoint against spam and abuse
+- Added custom CAPTCHA system with randomized math questions (e.g. "6 + 3", "What is 5 times 2?")
+- Implemented honeypot hidden field to block bot-based submissions
+- Stored CAPTCHA answer via transient using IP + token with 10-minute expiration
+- All CAPTCHA questions are fully translatable using standard i18n functions
+- Minor code cleanup and improved form reliability
 
 = 1.0.2 – July 21, 2025 =
 - Added Edit Profile modal with support for display name, bio, password, social links, website, and gender

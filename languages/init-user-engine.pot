@@ -770,3 +770,18 @@ msgstr ""
 
 msgid "Your consistency is impressive! We just sent you a bonus reward."
 msgstr ""
+
+msgid "What is %d plus %d?"
+msgstr ""
+
+msgid "What is %d minus %d?"
+msgstr ""
+
+msgid "What is %d times %d?"
+msgstr ""
+
+msgid "Loading..."
+msgstr ""
+
+msgid "Type your answer here"
+msgstr ""
