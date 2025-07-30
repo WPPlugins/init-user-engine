@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,18 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.0.7 – July 31, 2025 =
+- Refactored daily check-in JavaScript: clearer logic, safer countdown handling, and accurate reward claiming
+- Removed redundant `localStorage` key (`REMAINING_KEY`), simplified timing logic using only `startTime`
+- Fixed countdown bug when tab visibility changes by pausing updates and preventing memory leaks
+- Handled auto-claim reward when returning after countdown has finished
+- Prevented duplicate intervals by clearing previous `setInterval` before starting new one
+- Fixed bug where disabled check-in button never re-enabled on error
+- Rewrote `/daily-tasks` REST API to prevent fatal errors caused by invalid log entries
+- Replaced unsafe closures in task check callbacks with static callbacks (`__return_true`)
+- Added fallback and error logging in `call_user_func` for task completion checks
+- Filtered and validated log entries before accessing offsets to avoid runtime crashes
 
 = 1.0.6 – July 28, 2025 =
 - Added Daily Task modal with REST API support
