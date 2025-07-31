@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.7
+Stable tag: 1.0.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,19 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.0.8 – July 31, 2025 =
+- Completely rewrote check-in countdown logic to only count when tab is active
+- Changed from timestamp-based calculation to real-time remaining seconds storage
+- Fixed critical bug where countdown continued running in background when tab was hidden
+- Added proper tab visibility detection to pause/resume countdown accurately
+- Implemented daily reset mechanism that clears old countdown data on new day
+- Fixed auto-reward claiming issue that occurred after long periods of inactivity
+- Added proper state persistence when switching tabs or closing browser
+- Countdown now properly resumes from exact remaining time when returning to tab
+- Improved localStorage management with separate keys for remaining time and date tracking
+- Enhanced countdown reliability by saving state on every second tick
+- Fixed memory leaks by properly clearing intervals and event listeners
 
 = 1.0.7 – July 31, 2025 =
 - Refactored daily check-in JavaScript: clearer logic, safer countdown handling, and accurate reward claiming
