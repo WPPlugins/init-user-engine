@@ -150,6 +150,14 @@ You can search users, customize message type, link, priority, and even set expir
 
 == Changelog ==
 
+= 1.1.3 – August 22, 2025 =
+- Added automated hourly cleanup system for expired transient data
+- Implemented scheduled cron job to remove outdated captcha and rate limiting transients
+- Enhanced database performance by preventing transient accumulation and orphaned records
+- Improved system stability through regular cleanup of temporary data without manual intervention
+- Added proper cleanup on plugin deactivation to maintain database integrity
+- Optimized memory usage by eliminating stale transient entries that could impact site performance
+
 = 1.1.2 – August 19, 2025 =
 - Added automated weekly cleanup system for orphaned inbox messages
 - Implemented silent background maintenance to remove inbox entries from deleted user accounts
