@@ -47,7 +47,7 @@ function init_plugin_suite_user_engine_schedule_cleanup_transients() {
 function init_plugin_suite_user_engine_do_cleanup() {
     global $wpdb;
     
-    $current_time = time();
+    $current_time = current_time( 'timestamp' );
     
     // Dọn captcha transients hết hạn
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching

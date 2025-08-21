@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.1.2
+Stable tag: 1.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -149,6 +149,14 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.1.4 – August 22, 2025 =
+- Optimized captcha loading system with lazy initialization to reduce unnecessary API calls
+- Implemented smart captcha management that only loads when users access the registration form
+- Fixed memory leaks in JavaScript interval handlers with proper cleanup on modal close
+- Enhanced registration flow by preserving captcha on successful submissions instead of unnecessary reloads
+- Improved performance by eliminating background captcha generation for inactive registration forms
+- Reduced server load and database transient accumulation through intelligent captcha lifecycle management
 
 = 1.1.3 – August 22, 2025 =
 - Added automated hourly cleanup system for expired transient data
