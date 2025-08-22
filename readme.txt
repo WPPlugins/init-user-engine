@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.1.4
+Stable tag: 1.1.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -149,6 +149,14 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.1.5 – August 22, 2025 =
+- Fixed timezone consistency issues in transient cleanup cron scheduler
+- Corrected inbox statistics queries to properly handle WordPress timezone settings
+- Enhanced date range filtering accuracy for inbox analytics and daily activity charts
+- Improved scheduled cleanup reliability by using WordPress timezone-aware functions
+- Fixed statistical calculations that were affected by UTC vs local time discrepancies
+- Updated cron frequency from hourly to twice-daily for optimal performance balance
 
 = 1.1.4 – August 22, 2025 =
 - Optimized captcha loading system with lazy initialization to reduce unnecessary API calls

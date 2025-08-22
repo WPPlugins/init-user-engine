@@ -40,7 +40,7 @@ add_action( 'init_plugin_suite_user_engine_cleanup_transients', 'init_plugin_sui
 
 function init_plugin_suite_user_engine_schedule_cleanup_transients() {
     if ( ! wp_next_scheduled( 'init_plugin_suite_user_engine_cleanup_transients' ) ) {
-        wp_schedule_event( time(), 'hourly', 'init_plugin_suite_user_engine_cleanup_transients' );
+        wp_schedule_event( time(), 'twicedaily', 'init_plugin_suite_user_engine_cleanup_transients' );
     }
 }
 
