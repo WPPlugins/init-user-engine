@@ -133,40 +133,82 @@ add_action( 'wp_insert_comment', function( $comment_id, $comment ) {
 	);
 }, 20, 2 );
 
-// Dùng avatar của IUE
-add_filter( 'get_avatar_url', 'init_plugin_suite_user_engine_custom_avatar_url', 10, 3 );
-function init_plugin_suite_user_engine_custom_avatar_url( $url, $id_or_email, $args ) {
-	$user_id = 0;
+/**
+ * Force IUE avatar to take precedence over Nextend (and others)
+ * - Hook vào pre_get_avatar_data (ưu tiên rất cao)
+ * - Nếu user có meta 'iue_custom_avatar' thì dùng nó, set found_avatar=true
+ * - Giữ nguyên các args khác để tránh side effects
+ */
+add_filter( 'pre_get_avatar_data', function( $args, $id_or_email ) {
+    $user_id = 0;
 
-	if ( is_numeric( $id_or_email ) ) {
-		$user_id = (int) $id_or_email;
-	} elseif ( is_object( $id_or_email ) && isset( $id_or_email->user_id ) ) {
-		$user_id = (int) $id_or_email->user_id;
-	} elseif ( is_string( $id_or_email ) ) {
-		$user = get_user_by( 'email', $id_or_email );
-		$user_id = $user ? $user->ID : 0;
-	}
+    if ( is_numeric( $id_or_email ) ) {
+        $user_id = (int) $id_or_email;
+    } elseif ( is_object( $id_or_email ) ) {
+        // Comment object / WP_User / WP_Comment etc.
+        if ( isset( $id_or_email->user_id ) && $id_or_email->user_id ) {
+            $user_id = (int) $id_or_email->user_id;
+        } elseif ( $id_or_email instanceof WP_User ) {
+            $user_id = (int) $id_or_email->ID;
+        }
+    } elseif ( is_string( $id_or_email ) && is_email( $id_or_email ) ) {
+        $u = get_user_by( 'email', $id_or_email );
+        $user_id = $u ? (int) $u->ID : 0;
+    }
 
-	$options = get_option( INIT_PLUGIN_SUITE_IUE_OPTION );
-	$disable_gravatar = ! empty( $options['disable_gravatar'] );
+    if ( ! $user_id ) {
+        return $args; // Không xác định user => để mặc định
+    }
 
-	if ( $user_id ) {
-		$custom_50 = get_user_meta( $user_id, 'iue_custom_avatar', true );
-		if ( $custom_50 && filter_var( $custom_50, FILTER_VALIDATE_URL ) ) {
-			if ( isset( $args['size'] ) && (int) $args['size'] >= 80 ) {
-				$custom_80 = str_replace( '-50.', '-80.', $custom_50 );
-				return esc_url( $custom_80 );
-			}
-			return esc_url( $custom_50 );
-		}
-	}
+    // Tùy chọn disable gravatar
+    $options = get_option( INIT_PLUGIN_SUITE_IUE_OPTION );
+    $disable_gravatar = ! empty( $options['disable_gravatar'] );
 
-	if ( $disable_gravatar ) {
-		return INIT_PLUGIN_SUITE_IUE_ASSETS_URL . 'img/default-avatar.svg';
-	}
+    // Lấy avatar IUE
+    $custom_50 = get_user_meta( $user_id, 'iue_custom_avatar', true );
+    if ( $custom_50 && filter_var( $custom_50, FILTER_VALIDATE_URL ) ) {
+        $size = (int) ( $args['size'] ?? 50 );
 
-	return $url;
-}
+        // Map kích thước đơn giản 50/80
+        $use_url = $custom_50;
+        if ( $size >= 80 ) {
+            $use_url = str_replace( '-50.', '-80.', $custom_50 );
+        }
+
+        // Gán lại dữ liệu avatar
+        $args['url']          = esc_url( $use_url );
+        $args['found_avatar'] = true;         // báo với WP là đã tìm được
+        $args['height']       = $size;
+        $args['width']        = $size;
+
+        return $args; // QUAN TRỌNG: return sớm để override mọi thứ khác
+    }
+
+    // Không có avatar IUE:
+    if ( $disable_gravatar ) {
+        $args['url']          = trailingslashit( INIT_PLUGIN_SUITE_IUE_ASSETS_URL ) . 'img/default-avatar.svg';
+        $args['found_avatar'] = true;
+        $args['height']       = (int) ( $args['size'] ?? 50 );
+        $args['width']        = (int) ( $args['size'] ?? 50 );
+        return $args;
+    }
+
+    // Mặc định: để Nextend/WP xử lý
+    return $args;
+}, 9999, 2 );
+
+/**
+ * (Tùy chọn) Đồng bộ filter get_avatar_url để những nơi gọi trực tiếp URL vẫn được override
+ * Ưu tiên cao để chắc chắn thắng
+ */
+add_filter( 'get_avatar_url', function( $url, $id_or_email, $args ) {
+    $data = apply_filters( 'pre_get_avatar_data', array(
+        'size'  => $args['size'] ?? 50,
+        'url'   => $url,
+    ), $id_or_email );
+
+    return isset( $data['url'] ) ? $data['url'] : $url;
+}, 9999, 3 );
 
 // Ẩn admin-bar
 add_filter( 'show_admin_bar', function ( $show ) {
