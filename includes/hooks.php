@@ -1,12 +1,60 @@
 <?php
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-// Award EXP + coin when user comments
+// Award EXP + Coin when user comments (daily cap anchored by daily check-in)
 add_action( 'wp_insert_comment', function ( $comment_id, $comment_object ) {
-	if ( $comment_object->user_id ) {
-		do_action( 'init_plugin_suite_user_engine_add_exp',  $comment_object->user_id, 10, 'comment_post' );
-		do_action( 'init_plugin_suite_user_engine_add_coin', $comment_object->user_id, 2,  'comment_post' );
+	$user_id = (int) ( $comment_object->user_id ?? 0 );
+	if ( $user_id <= 0 ) {
+		return; // chỉ user login mới được thưởng
 	}
+
+	// Chỉ bỏ qua pingback/trackback. Mọi comment thường (kể cả comment_type='comment') đều thưởng
+	$ctype = (string) ( $comment_object->comment_type ?? '' );
+	if ( in_array( $ctype, [ 'pingback', 'trackback' ], true ) ) {
+		return;
+	}
+
+	// Lấy config (fallback mặc định nếu chưa lưu UI)
+	$settings   = get_option( INIT_PLUGIN_SUITE_IUE_OPTION, [] );
+	$exp_each   = isset( $settings['comment_exp'] )       ? absint( $settings['comment_exp'] )       : 10; // default
+	$coin_each  = isset( $settings['comment_coin'] )      ? absint( $settings['comment_coin'] )      : 2;  // default
+	$daily_cap  = isset( $settings['comment_daily_cap'] ) ? absint( $settings['comment_daily_cap'] ) : 0;  // 0 = unlimited
+
+	// Nếu cả 2 đều 0 thì thôi
+	if ( $exp_each <= 0 && $coin_each <= 0 ) {
+		return;
+	}
+
+	// Neo bằng ngày check-in cuối cùng
+	$checkin_last = (string) init_plugin_suite_user_engine_get_meta( $user_id, 'iue_checkin_last', '' );
+
+	// Anchor + counter cho comment-reward
+	$anchor = (string) init_plugin_suite_user_engine_get_meta( $user_id, 'iue_comment_anchor', '' );
+	$count  = (int)    init_plugin_suite_user_engine_get_meta( $user_id, 'iue_comment_awarded_count', 0 );
+
+	// Nếu khác mốc check-in -> reset counter và cập nhật anchor
+	if ( $anchor !== $checkin_last ) {
+		$anchor = $checkin_last;
+		$count  = 0;
+		init_plugin_suite_user_engine_update_meta( $user_id, 'iue_comment_anchor', $anchor );
+		init_plugin_suite_user_engine_update_meta( $user_id, 'iue_comment_awarded_count', $count );
+	}
+
+	// Nếu đã chạm cap (và cap > 0) thì dừng
+	if ( $daily_cap > 0 && $count >= $daily_cap ) {
+		return;
+	}
+
+	// Thưởng qua action sẵn có của hệ thống
+	if ( $exp_each > 0 ) {
+		do_action( 'init_plugin_suite_user_engine_add_exp',  $user_id, $exp_each,  'comment_post' );
+	}
+	if ( $coin_each > 0 ) {
+		do_action( 'init_plugin_suite_user_engine_add_coin', $user_id, $coin_each, 'comment_post' );
+	}
+
+	// Tăng counter
+	init_plugin_suite_user_engine_update_meta( $user_id, 'iue_comment_awarded_count', $count + 1 );
 }, 10, 2 );
 
 // Award EXP + coin on first-time post publish
