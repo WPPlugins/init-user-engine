@@ -4,11 +4,11 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.3.6
+Stable tag: 1.3.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Gamified user engine with EXP levels, coin wallet, check-in, VIP, inbox, and referral – powered by REST API and Vanilla JS.
+Gamified user engine with EXP levels, Coin/Cash wallet, check-in, VIP, inbox, and referral – powered by REST API and Vanilla JS.
 
 == Description ==
 
@@ -19,7 +19,7 @@ No jQuery. Minimal settings. Smart by default.
 What you get:
 
 - Display user avatar and dashboard via shortcode
-- Show level, EXP, coin/cash, and full user wallet
+- Show level, EXP, Coin/Cash, and full user wallet
 - Let users check-in daily and receive timed rewards
 - Auto-track referral registrations with reward system
 - Allow users to buy VIP status using in-site currency
@@ -39,8 +39,9 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 - Coin & Cash wallet system with transaction logs  
 - Daily check-in with streak milestones & online bonus timer  
 - Inbox system with pagination, read/claim/delete  
-- VIP membership system with coin-based purchase & expiry  
+- VIP membership system with Coin-based purchase & expiry  
 - Referral module with cookie-based signup tracking  
+- Redeem Code / Gift Code module – code in, rewards out
 - REST API for all features (read/write/modify)  
 - Action/filter hooks for full customization  
 - Pure Vanilla JS frontend – no jQuery, no server bloat  
@@ -50,7 +51,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 
 1. Settings with options for theme color, currency labels, and admin bar/Gravatar control.
 2. Custom Links section for setting Register and Lost Password URLs.
-3. Check-in Reward configuration, including coin, EXP, and cash per check-in.
+3. Check-in Reward configuration, including Coin, EXP, and Cash per check-in.
 4. Online Reward configuration based on active time with reward values.
 5. VIP Pricing (by Coin) options for various durations, including lifetime.
 6. VIP Bonus settings to configure extra Coin/EXP for VIP users.
@@ -59,7 +60,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 9. Login modal interface for non-logged-in users.
 10. Registration modal with username, email, and password fields.
 11. Avatar button with dropdown panel showing user info, level, stats, and quick links.
-12. VIP Membership modal with coin-based purchase options and expiration note.
+12. VIP Membership modal with Coin-based purchase options and expiration note.
 13. Inbox modal showing system messages, rewards, and user notifications.
 14. Transaction history modal showing all reward activities (check-in, referral, online time...).
 15. Referral modal with shareable code/link, social sharing buttons, and referral history.
@@ -79,7 +80,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 - `init_plugin_suite_user_engine_vip_prices` – Modify VIP package prices  
 - `init_plugin_suite_user_engine_referral_rewards` – Modify referral rewards  
 - `init_plugin_suite_user_engine_localized_data` – Modify frontend JS data  
-- `init_plugin_suite_user_engine_calculated_coin_amount` – Modify coin reward before apply  
+- `init_plugin_suite_user_engine_calculated_coin_amount` – Modify Coin reward before apply  
 - `init_plugin_suite_user_engine_calculated_exp_amount` – Modify EXP reward before apply  
 - `init_plugin_suite_user_engine_exp_required` – Modify EXP required per level  
 - `init_plugin_suite_user_engine_checkin_milestones` – Set milestone streak days  
@@ -96,7 +97,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 
 - `init_plugin_suite_user_engine_level_up` – When user levels up  
 - `init_plugin_suite_user_engine_exp_added` – After EXP is added  
-- `init_plugin_suite_user_engine_transaction_logged` – After coin/cash is logged  
+- `init_plugin_suite_user_engine_transaction_logged` – After Coin/Cash is logged  
 - `init_plugin_suite_user_engine_exp_logged` – After EXP log is recorded  
 - `init_plugin_suite_user_engine_inbox_inserted` – After new inbox message  
 - `init_plugin_suite_user_engine_referral_completed` – When referral is completed  
@@ -104,7 +105,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 - `init_plugin_suite_user_engine_after_claim_reward` – After user claims reward  
 - `init_plugin_suite_user_engine_vip_purchased` – After VIP is purchased  
 - `init_plugin_suite_user_engine_add_exp` – Triggered when adding EXP via hook  
-- `init_plugin_suite_user_engine_add_coin` – Triggered when adding coin via hook  
+- `init_plugin_suite_user_engine_add_coin` – Triggered when adding Coin via hook  
 - `init_plugin_suite_user_engine_coin_changed` – After user’s Coin balance is updated  
 - `init_plugin_suite_user_engine_cash_changed` – After user’s Cash balance is updated  
 - `init_plugin_suite_user_engine_admin_send_notice` – When admin sends notification via wp-admin.
@@ -116,7 +117,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 - `POST /register` – Create a new user account  
 - `POST /checkin` – Daily check-in  
 - `POST /claim-reward` – Claim reward after online duration  
-- `GET  /transactions` – Get coin/cash transaction log  
+- `GET  /transactions` – Get Coin/Cash transaction log  
 - `GET  /exp-log` – Get EXP log  
 - `GET  /inbox` – Get inbox messages  
 - `POST /inbox/mark-read` – Mark a message as read  
@@ -130,6 +131,8 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 - `GET  /profile/me` – Get current user profile  
 - `POST /profile/update` – Update profile information
 - `GET  /daily-tasks` – Get list of completed daily tasks and rewards
+- `POST /exchange` – Convert Cash → Coin based on exchange rate
+- `POST /redeem-code` – Redeem gift code (returns Coin/Cash rewards)
 
 == Frequently Asked Questions ==
 
@@ -138,7 +141,7 @@ The frontend is written in modular Vanilla JS with minimal HTML structure.
 Override styles via your theme or inject custom JS as needed.
 
 = Where is user data stored? =  
-- `user_meta`: EXP, level, coin, cash, VIP, referral  
+- `user_meta`: EXP, level, Coin, Cash, VIP, referral  
 - `wp_init_user_engine_inbox`: inbox messages (custom DB table)
 
 = Can I extend or integrate it? =  
@@ -153,91 +156,97 @@ You can search users, customize message type, link, priority, and even set expir
 
 == Changelog ==
 
+= 1.3.7 – October 29, 2025 =
+- Added Redeem Code Module (Gift Code / Voucher System):
+  - Admin can create redeem codes with 3 usage modes: single use (auto-disabled after first redemption), multi-use with configurable limit, and user-locked mode
+  - Supports auto-generation of random codes when left blank
+  - Added optional validity window (Valid from → Valid to) for time-limited campaigns
+  - Displays usage count as used/max_uses and status badge (Active/Disabled)
+- Added Automatic Reward Distribution:
+  - Adds Coin/Cash to user balance with full transaction logging via `init_plugin_suite_user_engine_log_transaction()`
+  - Sends inbox notification to redeemer confirming awarded rewards
+  - Integrated with existing balance and transaction systems
+- Enhanced Redemption Security:
+  - Enforced one-time redemption per user even for multi-use codes
+  - Uses metadata on code record to store user_id, username, display name, and redemption timestamp
+  - Added database-level concurrency safety using `START TRANSACTION` and `SELECT ... FOR UPDATE` to prevent race conditions
+  - Users attempting to redeem same code twice receive "You have already used this code" error
+- Added REST Endpoint:
+  - `POST /redeem-code` for logged-in users
+  - Returns structured response: `{ success, message, coin, cash }`
+  - Automatically disables code when usage limit reached
+- Improved Admin UI:
+  - Integrated with existing user search UI (same as Inbox Tool & Top-Up Tool)
+  - Supports selecting specific user for locked-code mode through live search
+  - Maintains consistent layout and interaction patterns
+- Database and Compatibility:
+  - Metadata now stores redeemed users (JSON format)
+  - ACID-protected redemption operations (atomic + thread-safe)
+  - Fully backward compatible with existing Coin/Cash/VIP/Inbox systems
+  - No breaking changes to existing APIs
+
 = 1.3.6 – October 27, 2025 =
-- Fixed **Critical Display Name Sanitization Bug**:
-  - Resolved an issue where the `update_profile` endpoint removed all whitespace from display names (e.g., “Nguyễn Văn A” → “NguyễnVănA”)
-  - Adjusted sanitization to preserve natural spacing while still preventing XSS and invalid characters
-- Improved **Display Name Fallback Logic**:
+- Fixed Critical Display Name Sanitization Bug:
+  - Resolved issue where `update_profile` endpoint removed all whitespace from display names (e.g., "Nguyễn Văn A" → "NguyễnVănA")
+  - Adjusted sanitization to preserve natural spacing while preventing XSS and invalid characters
+- Improved Display Name Fallback Logic:
   - Enhanced empty-name handling to ensure proper fallback to nickname or username
   - Uses stricter validation for better reliability across multilingual inputs
-- Developer Note:
-  - No database or schema changes
-  - Backward compatible and safe for immediate deployment
-  - Affected endpoint: `init_plugin_suite_user_engine_api_update_profile()`
+- No database or schema changes. Backward compatible and safe for immediate deployment. Affected endpoint: `init_plugin_suite_user_engine_api_update_profile()`
 
 = 1.3.5 – October 27, 2025 =
-- Refined **Submit Button UI** (Login + Register):
-  - Modern, minimal interaction — **no glow, no shadows**
-  - Subtle hover/active feedback using `transform` and `filter` (crisp, non-flashy)
+- Refined Submit Button UI (Login + Register):
+  - Modern, minimal interaction with no glow or shadows
+  - Subtle hover/active feedback using transform and filter (crisp, non-flashy)
   - Preserves theme colors: `var(--iue-theme-color)` → `var(--iue-theme-active-color)` gradient
-  - Improved `:focus-visible` outline for accessibility; zero layout shift
-  - Affected selectors:  
-    `.iue-login-form input[type="submit"]`,  
-    `.iue-login-form .login-submit input[type="submit"]`,  
-    `.iue-register-form button.iue-submit`
-- Developer note:
-  - No markup changes required; CSS-only update and backward compatible
+  - Improved `:focus-visible` outline for accessibility with zero layout shift
+  - Affected selectors: `.iue-login-form input[type="submit"]`, `.iue-login-form .login-submit input[type="submit"]`, `.iue-register-form button.iue-submit`
+- No markup changes required. CSS-only update and backward compatible
 
 = 1.3.4 – October 23, 2025 =
-- Enhanced **Captcha Security System**:
+- Enhanced Captcha Security System:
   - Expanded captcha question bank with 40+ new math and logic-based variations
-  - Introduced 4 smart captcha modes:
-    - **Symbolic math** (`+`, `−`, `×`)
-    - **Text-based math** (e.g., “What is 5 plus 3?”)
-    - **General knowledge numerics** (e.g., “How many days in a week?”)
-    - **Contextual variants** (e.g., “Double 4 is?”, “Give the next even number after 7.”)
+  - Introduced 4 smart captcha modes: symbolic math (`+`, `−`, `×`), text-based math (e.g., "What is 5 plus 3?"), general knowledge numerics (e.g., "How many days in a week?"), and contextual variants (e.g., "Double 4 is?", "Give the next even number after 7")
   - Added internal hook `init_user_engine_captcha_bank` to allow external extensions to register new captcha questions
   - Localized all captcha questions and added full translator context for `%` placeholders
   - Ensured all captcha answers are numeric-only for maximum bot resistance
-- Added **Disable Captcha** setting:
+- Added Disable Captcha setting:
   - Allows disabling all captcha validations (including Turnstile) for testing environments
-  - Includes strong “DANGER” warning and contextual description to prevent misuse
+  - Includes strong "DANGER" warning and contextual description to prevent misuse
   - Automatically bypasses both frontend and backend captcha logic when enabled
-- Added **Disable New Registrations** feature:
+- Added Disable New Registrations feature:
   - Completely blocks new user registrations across both REST API and WordPress forms
   - Integrates with registration endpoint for immediate early return
   - Prevents rendering of registration form on login/register templates when active
   - Designed for maintenance or private-access environments
-- Improved **Multi-Layer Bot Protection**:
-  - Combined honeypot, custom captcha, and Cloudflare Turnstile verification
-  - Added global registration lockout switch for full shutdown mode
-  - Enhanced IP-based rate limiting and token expiration safeguards
+- Improved Multi-Layer Bot Protection with combined honeypot, custom captcha, and Cloudflare Turnstile verification. Added global registration lockout switch and enhanced IP-based rate limiting
 
 = 1.3.3 – October 23, 2025 =
-- Enhanced **Admin Notification Tool**:
-  - Fully synchronized recipient selection UI and backend logic with the **Top-up Tool**
-  - Added unified recipient options:
-    - **Selected users** (manual input with live search)
-    - **Active VIPs** (fetched via `init_plugin_suite_user_engine_get_active_vip_users( 'ids' )`)
-    - **All members** (retrieved using `get_users( [ 'fields' => 'ID' ] )`)
-  - Replaced old “Send to all” checkbox with radio-based recipient selection for consistency
-  - Integrated automatic user resolution for VIP group — uses the same helper function as Top-up
+- Enhanced Admin Notification Tool:
+  - Fully synchronized recipient selection UI and backend logic with the Top-up Tool
+  - Added unified recipient options: selected users (manual input with live search), active VIPs (fetched via `init_plugin_suite_user_engine_get_active_vip_users( 'ids' )`), and all members (retrieved using `get_users( [ 'fields' => 'ID' ] )`)
+  - Replaced old "Send to all" checkbox with radio-based recipient selection for consistency
+  - Integrated automatic user resolution for VIP group using same helper function as Top-up
   - Added bulk message delivery with chunked sending through `init_user_engine_inbox_bulk_chunk_size` filter (default: 500)
   - Retains full compatibility with existing inbox delivery logic, meta, and hooks
-- Improved **Admin UI Consistency**:
+- Improved Admin UI Consistency:
   - Recipient selection block now mirrors the Top-up Tool layout and markup
-  - “Select Users” interface unified for both tools (search, display, hidden ID handling)
+  - "Select Users" interface unified for both tools (search, display, hidden ID handling)
   - Maintains identical sanitization, nonce verification, and capability checks
-- Stability and Backward Compatibility:
-  - No functional or database schema changes
-  - Does not alter inbox logic, message structure, or stored metadata
-  - Fully backward compatible with all prior notification and VIP systems
+- No functional or database schema changes. Fully backward compatible with all prior notification and VIP systems
 
 = 1.3.2 – October 18, 2025 =
-- Added **Avatar Upload Permission System**:
+- Added Avatar Upload Permission System:
   - Introduced new helper function `init_plugin_suite_user_engine_can_upload_avatar( $user_id )` for unified permission checking
-  - Supports multi-layer policy:
-    - Global disable (`disable_all`)
-    - VIP-only mode (`vip_only`) using `init_plugin_suite_user_engine_is_vip()`
-    - Per-user ban via `iue_avatar_ban` user meta
+  - Supports multi-layer policy: global disable (`disable_all`), VIP-only mode (`vip_only`) using `init_plugin_suite_user_engine_is_vip()`, and per-user ban via `iue_avatar_ban` user meta
   - Fully integrated into REST endpoints `upload_avatar` and `remove_avatar` for backend-level enforcement
   - Automatically blocks upload and deletion attempts from banned or non-VIP users according to policy
-- Enhanced **Admin User Metabox**:
-  - Added “Ban Avatar Upload” / “Unban Avatar Upload” button next to “Remove VIP”
+- Enhanced Admin User Metabox:
+  - Added "Ban Avatar Upload" / "Unban Avatar Upload" button next to "Remove VIP"
   - Toggles the `iue_avatar_ban` meta instantly via secure `admin-post` action
   - Includes full nonce verification, capability checks, redirect notices, and audit hook `init_plugin_suite_user_engine_avatar_ban_toggled`
-  - Displays current avatar permission state (“Allowed” / “BANNED”) beside the button
-- Improved **Security and Consistency**:
+  - Displays current avatar permission state ("Allowed" / "BANNED") beside the button
+- Improved Security and Consistency:
   - Backend guards prevent unauthorized file handling even if frontend modified
   - Added HTTP 403 and 423 codes for forbidden or locked states to ensure clear API responses
   - Unified `wp_die()` and `WP_Error` patterns across user-related endpoints
@@ -409,10 +418,10 @@ You can search users, customize message type, link, priority, and even set expir
 = 1.1.8 – September 17, 2025 =
 - Added admin user metabox on profile/edit screens showing wallet, EXP, VIP, and inbox statistics
 - Displayed Coin, Cash, Level, and EXP progress with dynamic progress bar
-- Integrated VIP information including total purchases, expiry date, lifetime detection, and coin spent
+- Integrated VIP information including total purchases, expiry date, lifetime detection, and Coin spent
 - Implemented inbox quick stats with total, unread, last 7 days, and last message timestamp
 - Linked inbox statistics directly to full analytics page for quick navigation
-- Included helper functions with safe fallbacks for coin, cash, VIP, and inbox stats to ensure robustness
+- Included helper functions with safe fallbacks for Coin, Cash, VIP, and inbox stats to ensure robustness
 - Fixed missing version parameter in `wp_register_style()` to comply with WordPress coding standards
 - Enhanced inline admin CSS with proper versioning using `INIT_PLUGIN_SUITE_IUE_VERSION`
 
@@ -514,7 +523,7 @@ You can search users, customize message type, link, priority, and even set expir
 = 1.0.6 – July 28, 2025 =
 - Added Daily Task modal with REST API support
 - Built daily tasks for check-in, online activity, and other actions based on real user logs
-- Rewards now dynamically reflect actual amount and type (coin/cash) from transaction data
+- Rewards now dynamically reflect actual amount and type (Coin/Cash) from transaction data
 - Tasks only appear if completed, ensuring a clean and relevant UI
 - Supported extensible task system via `init_plugin_suite_user_engine_daily_tasks` filter
 - Added `translators:` comments for all `sprintf()` translation strings in CAPTCHA module
@@ -543,7 +552,7 @@ You can search users, customize message type, link, priority, and even set expir
 = 1.0.2 – July 21, 2025 =
 - Added Edit Profile modal with support for display name, bio, password, social links, website, and gender
 - Built REST API endpoints for fetching and updating user profile
-- Created Admin Top-up tool for Coins and Cash
+- Created Admin Top-up tool for Coin and Cash
 - Supports selecting specific users or sending to all members
 - Logs transaction and sends inbox notification upon top-up
 
@@ -560,11 +569,11 @@ You can search users, customize message type, link, priority, and even set expir
 - Initial release  
 - Shortcode `[init_user_engine]` for frontend avatar + dashboard  
 - EXP system with level-up bonus and milestone logic  
-- Coin & cash wallet with transaction log  
+- Coin & Cash wallet with transaction log  
 - Daily check-in with online timer reward  
-- REST API for EXP, coin, inbox, VIP, referral  
+- REST API for EXP, Coin, inbox, VIP, referral  
 - Inbox system with pagination and actions  
-- VIP purchase system via coin  
+- VIP purchase system via Coin  
 - Referral system using cookie-based signup tracking 
 - Avatar module with upload/remove and REST API support 
 
