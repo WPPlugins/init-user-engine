@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.3.7.1
+Stable tag: 1.3.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -92,6 +92,7 @@ GitHub repository: [https://github.com/brokensmile2103/init-user-engine](https:/
 - `init_plugin_suite_user_engine_daily_tasks` – Add or modify daily task list and logic
 - `init_plugin_suite_user_engine_captcha_bank` – Extend or modify the internal captcha question bank used for fallback validation
 - `init_plugin_suite_user_engine_format_log_message` – Customize transaction log message display with access to entry data, source, type, and amount
+- `init_plugin_suite_user_engine_should_keep_original` – Override decision to keep original uploaded avatar (GIF or other formats)
 
 === Actions ===
 
@@ -155,6 +156,15 @@ Go to **Users → Init User Engine → Send Notification** in wp-admin.
 You can search users, customize message type, link, priority, and even set expiration.
 
 == Changelog ==
+
+= 1.3.8 – October 31, 2025 =
+- Added option for VIPs to keep the original GIF avatar (no cropping)
+- Non-GIF formats still follow standard cropping and resizing (50px / 80px)
+- Added max upload size setting (`avatar_max_upload_mb`)
+- Added admin warning: large GIFs may impact performance
+- REST API now returns `url_orig`, `url_80`, and `url_50`
+- Frontend now prioritizes avatar display: original → 80px → 50px
+- Added filter `init_plugin_suite_user_engine_should_keep_original` to override logic
 
 = 1.3.7 – October 29, 2025 =
 - Added Redeem Code Module (Gift Code / Voucher System):
