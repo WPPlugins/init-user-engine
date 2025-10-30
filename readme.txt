@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.3.8
+Stable tag: 1.3.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -157,7 +157,7 @@ You can search users, customize message type, link, priority, and even set expir
 
 == Changelog ==
 
-= 1.3.8 – October 31, 2025 =
+= 1.3.8 – October 30, 2025 =
 - Added option for VIPs to keep the original GIF avatar (no cropping)
 - Non-GIF formats still follow standard cropping and resizing (50px / 80px)
 - Added max upload size setting (`avatar_max_upload_mb`)
