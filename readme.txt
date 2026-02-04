@@ -4,7 +4,7 @@ Tags: user, level, check-in, referral, vip
 Requires at least: 5.5
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.4.4
+Stable tag: 1.4.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -159,6 +159,12 @@ You can search users, customize message type, link, priority, and even set expir
 
 == Changelog ==
 
+= 1.4.5 – February 4, 2026 =
+- Fixed Inbox pagination not respecting the active filter
+- Total message count and total pages are now calculated per category
+- Prevents incorrect page numbers when switching between filters
+- Ensures accurate server-side pagination and consistent navigation
+
 = 1.4.4 – February 4, 2026 =
 - Added bulk generation for single-use redeem codes
   - Supports quantity-based creation with automatic prefix usage
@@ -172,7 +178,7 @@ You can search users, customize message type, link, priority, and even set expir
   - Logical grouping of message types for cleaner UX
 - Minor UI and internal refinements for consistency and maintainability
 
-= 1.4.3 – November 28, 2025 =
+= 1.4.3 – January 28, 2026 =
 - Added VIP state–aware body classes for frontend customization
   - Automatically adds `iue-vip` for active VIP users
   - Adds `iue-vip-expired` for users whose VIP has expired
