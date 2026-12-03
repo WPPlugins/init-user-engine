@@ -3,13 +3,12 @@
  * Plugin Name: Init User Engine
  * Plugin URI: https://inithtml.com/plugin/init-user-engine/
  * Description: Lightweight, gamified user engine with EXP, wallet, check-in, VIP, inbox, and referral – powered by REST API and Vanilla JS.
- * Version: 1.4.8
+ * Version: 1.8.1
  * Author: Init HTML
  * Author URI: https://inithtml.com/
  * Text Domain: init-user-engine
  * Domain Path: /languages
  * Requires at least: 5.5
- * Tested up to: 6.9
  * Requires PHP: 7.4
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -21,10 +20,11 @@ defined('ABSPATH') || exit;
 // Constant Definitions
 // =======================
 
-define( 'INIT_PLUGIN_SUITE_IUE_VERSION',        '1.4.8' );
+define( 'INIT_PLUGIN_SUITE_IUE_VERSION',        '1.8.1' );
 define( 'INIT_PLUGIN_SUITE_IUE_SLUG',           'init-user-engine' );
 define( 'INIT_PLUGIN_SUITE_IUE_OPTION',         'init_plugin_suite_user_engine_settings' );
 define( 'INIT_PLUGIN_SUITE_IUE_NAMESPACE',      'inituser/v1' );
+define( 'INIT_PLUGIN_SUITE_IUE_FILE',           __FILE__ );
 define( 'INIT_PLUGIN_SUITE_IUE_URL',            plugin_dir_url( __FILE__ ) );
 define( 'INIT_PLUGIN_SUITE_IUE_PATH',           plugin_dir_path( __FILE__ ) );
 define( 'INIT_PLUGIN_SUITE_IUE_ASSETS_URL',     INIT_PLUGIN_SUITE_IUE_URL . 'assets/' );
@@ -38,20 +38,35 @@ define( 'INIT_PLUGIN_SUITE_IUE_REF_SALT',       987586218 );
 // =======================
 
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'init.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'wallet.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'db-upgrade.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'cron.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'core.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'exp.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'coin.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'cash.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'streak-restore.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'shortcode.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'rest-api.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'log.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'daily-tasks.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'toast.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'write-behind.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'inbox.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'bulk-jobs.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'hooks.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'login-lock.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'vip.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'referral.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'redeem-codes-handler.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'vip-codes-handler.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'utils.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'security-events.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'user-block.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'turnstile-forms.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'user-metabox.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'display-name-limit.php';
+require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'profile-security.php';
 require_once INIT_PLUGIN_SUITE_IUE_INCLUDES_PATH . 'settings-page.php';
 
 if ( is_admin() ) {
@@ -66,7 +81,8 @@ if ( is_admin() ) {
 add_action( 'wp_enqueue_scripts', 'init_plugin_suite_user_engine_enqueue_guest_assets' );
 
 function init_plugin_suite_user_engine_enqueue_guest_assets() {
-    if ( is_user_logged_in() ) {
+    // 1.8.1: admin preview of the Login Lock Page loads the guest assets too.
+    if ( is_user_logged_in() && ! init_plugin_suite_user_engine_is_login_lock_preview() ) {
         return;
     }
 
@@ -81,6 +97,24 @@ function init_plugin_suite_user_engine_enqueue_guest_assets() {
 
     $theme_color = isset( $settings['theme_color'] ) ? sanitize_hex_color( $settings['theme_color'] ) : '#0073aa';
     $theme_active_color = init_plugin_suite_user_engine_darken_color( $theme_color, 20 );
+
+    $colors = apply_filters(
+        'init_plugin_suite_user_engine_theme_colors',
+        [
+            'theme_color'        => $theme_color,
+            'theme_active_color' => $theme_active_color,
+        ],
+        $settings
+    );
+
+    // Fallback an toàn (tránh dev khác phá key)
+    $theme_color = isset( $colors['theme_color'] )
+        ? sanitize_hex_color( $colors['theme_color'] )
+        : $theme_color;
+
+    $theme_active_color = isset( $colors['theme_active_color'] )
+        ? sanitize_hex_color( $colors['theme_active_color'] )
+        : $theme_active_color;
 
     $custom_css = ":root {
         --iue-theme-color: {$theme_color};
@@ -106,6 +140,7 @@ function init_plugin_suite_user_engine_enqueue_guest_assets() {
             'register'             => __( 'Create a new account', 'init-user-engine' ),
             'registering'          => __( 'Registering...', 'init-user-engine' ),
             'register_success'     => __( 'Welcome! You can now log in.', 'init-user-engine' ),
+            'register_success_auto_login' => __( 'Welcome! Logging you in…', 'init-user-engine' ),
             'username_too_short'   => __( 'Username must be at least 3 characters.', 'init-user-engine' ),
             'username_invalid'     => __( 'Username can only contain letters, numbers and underscores.', 'init-user-engine' ),
             'email_invalid'        => __( 'Please enter a valid email address.', 'init-user-engine' ),
@@ -118,6 +153,22 @@ function init_plugin_suite_user_engine_enqueue_guest_assets() {
             'registration_failed'  => __( 'Registration failed', 'init-user-engine' ),
             'placeholder_username' => __( 'Username or Email Address', 'init-user-engine' ),
             'placeholder_password' => __( 'Password', 'init-user-engine' ),
+            'login_error_invalid_username'   => __( 'This username does not exist.', 'init-user-engine' ),
+            'login_error_invalid_email'      => __( 'This email address is not registered.', 'init-user-engine' ),
+            'login_error_incorrect_password' => __( 'Incorrect password. Please try again.', 'init-user-engine' ),
+            'login_error_empty_username'     => __( 'Please enter your username or email address.', 'init-user-engine' ),
+            'login_error_empty_password'     => __( 'Please enter your password.', 'init-user-engine' ),
+            'login_error_account_blocked'    => init_plugin_suite_user_engine_blocked_message(),
+            'login_error_generic'            => __( 'Incorrect username or password. Please try again.', 'init-user-engine' ),
+            'title_lostpassword'             => __( 'Lost Password', 'init-user-engine' ),
+            'processing'                     => __( 'Processing...', 'init-user-engine' ),
+            'lostpass_sent'                  => __( 'Check your email for the confirmation link to reset your password.', 'init-user-engine' ),
+            'lostpass_error_empty'           => __( 'Please enter a username or email address.', 'init-user-engine' ),
+            'lostpass_error_invalid'         => __( 'There is no account with that username or email address.', 'init-user-engine' ),
+            'lostpass_error_email'           => __( 'The email could not be sent. Please contact the site administrator.', 'init-user-engine' ),
+            'lostpass_error_not_allowed'     => __( 'Password reset is not allowed for this account.', 'init-user-engine' ),
+            'lostpass_error_captcha'         => __( 'Captcha verification failed. Please try again.', 'init-user-engine' ),
+            'lostpass_error_generic'         => __( 'Could not process your request. Please try again.', 'init-user-engine' ),
         ]
     ] );
 }
@@ -125,7 +176,13 @@ function init_plugin_suite_user_engine_enqueue_guest_assets() {
 // Login modal
 add_action( 'wp_footer', 'init_plugin_suite_user_engine_render_login_modal' );
 function init_plugin_suite_user_engine_render_login_modal() {
-    if ( is_user_logged_in() ) return;
+    // 1.8.1: Login Lock Page designs print the forms inside the page (same element IDs).
+    if ( init_plugin_suite_user_engine_login_lock_is_inline() ) {
+        return;
+    }
+    if ( is_user_logged_in() && ! init_plugin_suite_user_engine_is_login_lock_preview() ) {
+        return;
+    }
 
     ?>
     <div id="init-user-engine-login-modal">
@@ -148,7 +205,9 @@ function init_plugin_suite_user_engine_render_login_modal() {
 // Logged-in
 add_action( 'wp_enqueue_scripts', 'init_plugin_suite_user_engine_enqueue_loggedin_assets' );
 function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
-    if ( ! is_user_logged_in() ) return;
+    if ( ! is_user_logged_in() || init_plugin_suite_user_engine_is_login_lock_preview() ) {
+        return;
+    }
 
     $settings = get_option( INIT_PLUGIN_SUITE_IUE_OPTION, [] );
 
@@ -161,6 +220,24 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
 
     $theme_color = isset( $settings['theme_color'] ) ? sanitize_hex_color( $settings['theme_color'] ) : '#0073aa';
     $theme_active_color = init_plugin_suite_user_engine_darken_color( $theme_color, 20 );
+
+    $colors = apply_filters(
+        'init_plugin_suite_user_engine_theme_colors',
+        [
+            'theme_color'        => $theme_color,
+            'theme_active_color' => $theme_active_color,
+        ],
+        $settings
+    );
+
+    // Fallback an toàn (tránh dev khác phá key)
+    $theme_color = isset( $colors['theme_color'] )
+        ? sanitize_hex_color( $colors['theme_color'] )
+        : $theme_color;
+
+    $theme_active_color = isset( $colors['theme_active_color'] )
+        ? sanitize_hex_color( $colors['theme_active_color'] )
+        : $theme_active_color;
 
     $custom_css = ":root {
         --iue-theme-color: {$theme_color};
@@ -177,8 +254,9 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
         true
     );
 
-    $label_coin     = array_key_exists( 'label_coin', $settings ) ? sanitize_text_field( $settings['label_coin'] ) : 'Coin';
-    $label_cash     = array_key_exists( 'label_cash', $settings ) ? sanitize_text_field( $settings['label_cash'] ) : 'Cash';
+    // Helpers fall back to 'Coin' / 'Cash' when the admin leaves a label empty.
+    $label_coin     = init_plugin_suite_user_engine_get_coin_label();
+    $label_cash     = init_plugin_suite_user_engine_get_cash_label();
     $user_id        = get_current_user_id();
     $is_vip         = init_plugin_suite_user_engine_is_vip();
 
@@ -191,6 +269,7 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
 
     $online_minutes = apply_filters( 'init_plugin_suite_user_engine_online_minutes', $online_minutes, $user_id, $is_vip );
     $cash_to_coin_rate = isset( $settings['rate_coin_per_cash'] ) ? (float) $settings['rate_coin_per_cash'] : 0;
+    $coin_to_cash_rate = isset( $settings['rate_cash_per_coin'] ) ? (float) $settings['rate_cash_per_coin'] : 0;
 
     $avatar_max_upload_mb = 10;
     if ( isset( $settings['avatar_max_upload_mb'] ) && is_numeric( $settings['avatar_max_upload_mb'] ) ) {
@@ -206,12 +285,21 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
         'label_coin'           => $label_coin,
         'label_cash'           => $label_cash,
         'rate_coin_per_cash'   => $cash_to_coin_rate,
+        'rate_cash_per_coin'   => $coin_to_cash_rate,
         'user_cash'            => init_plugin_suite_user_engine_get_cash( $user_id ),
         'can_upload_avatar'    => init_plugin_suite_user_engine_can_upload_avatar( $user_id ),
         'avatar_max_upload_mb' => $avatar_max_upload_mb,
+        // 1.7.8: ảnh lớn nhất cho khung xem trước trong modal Upload Avatar.
+        'avatar_preview_url'   => esc_url_raw( get_avatar_url( $user_id, array( 'size' => max( init_plugin_suite_user_engine_get_avatar_sizes() ) ) ) ),
 
         'is_vip'         => $is_vip, // bool
         'vip_expiry'     => init_plugin_suite_user_engine_get_vip_expiry(),
+        'vip_purchase_disabled' => function_exists( 'init_plugin_suite_user_engine_is_vip_purchase_disabled' )
+            ? init_plugin_suite_user_engine_is_vip_purchase_disabled()
+            : false,
+        'vip_stacking_disabled' => function_exists( 'init_plugin_suite_user_engine_is_vip_stacking_disabled' )
+            ? init_plugin_suite_user_engine_is_vip_stacking_disabled()
+            : false,
         'vip_prices'     => apply_filters( 'init_plugin_suite_user_engine_vip_prices', [
             'vip_price_1' => absint( $settings['vip_price_1'] ?? 7000 ),
             'vip_price_2' => absint( $settings['vip_price_2'] ?? 30000 ),
@@ -219,6 +307,16 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'vip_price_4' => absint( $settings['vip_price_4'] ?? 180000 ),
             'vip_price_5' => absint( $settings['vip_price_5'] ?? 360000 ),
             'vip_price_6' => absint( $settings['vip_price_6'] ?? 999999 ),
+        ] ),
+
+        'vip_payment_currency' => $settings['vip_payment_currency'] ?? 'coin',
+        'vip_cash_prices'      => apply_filters( 'init_plugin_suite_user_engine_vip_cash_prices', [
+            'vip_cash_price_1' => absint( $settings['vip_cash_price_1'] ?? 0 ),
+            'vip_cash_price_2' => absint( $settings['vip_cash_price_2'] ?? 0 ),
+            'vip_cash_price_3' => absint( $settings['vip_cash_price_3'] ?? 0 ),
+            'vip_cash_price_4' => absint( $settings['vip_cash_price_4'] ?? 0 ),
+            'vip_cash_price_5' => absint( $settings['vip_cash_price_5'] ?? 0 ),
+            'vip_cash_price_6' => absint( $settings['vip_cash_price_6'] ?? 0 ),
         ] ),
 
         'referral_code'    => init_plugin_suite_user_engine_encode_user_id( $user_id ),
@@ -238,6 +336,28 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'reward_claimed'           => __( 'You received your reward!', 'init-user-engine' ),
             'reward_too_early'         => __( 'Still too early to claim!', 'init-user-engine' ),
             'checking_in'              => __( 'Checking in...', 'init-user-engine' ),
+
+            'checkin_restore_title'        => __( 'Keep Your Streak', 'init-user-engine' ),
+            'checkin_restore_intro'        => sprintf(
+                /* translators: %s = currency label (e.g. Coin, Xu) */
+                __( 'You missed a few days. Spend %s to keep your streak going, or check in now and start over.', 'init-user-engine' ),
+                $label_coin
+            ),
+            'checkin_restore_streak'       => __( 'Current streak', 'init-user-engine' ),
+            'checkin_restore_missed'       => __( 'Missed days', 'init-user-engine' ),
+            'checkin_restore_cost'         => __( 'Cost', 'init-user-engine' ),
+            'checkin_restore_balance'      => __( 'Your balance', 'init-user-engine' ),
+            'checkin_restore_free'         => __( 'Free', 'init-user-engine' ),
+            'checkin_restore_confirm'      => __( 'Keep Streak', 'init-user-engine' ),
+            'checkin_restore_skip'         => __( 'Reset Streak & Check In', 'init-user-engine' ),
+            'checkin_restore_note'         => __( 'Choosing to reset still checks you in today, but your streak restarts from 1.', 'init-user-engine' ),
+            'checkin_restore_insufficient' => sprintf(
+                /* translators: %s = currency label (e.g. Coin, Cash) */
+                __( 'Not enough %s.', 'init-user-engine' ),
+                $label_coin
+            ),
+            'checkin_restore_success'      => __( 'Streak kept and checked in successfully!', 'init-user-engine' ),
+
             'mark_all_read_success'    => __( 'All messages marked as read.', 'init-user-engine' ),
             'delete_all_success'       => __( 'All messages deleted.', 'init-user-engine' ),
             'error'                    => __( 'Error!', 'init-user-engine' ),
@@ -245,6 +365,16 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'daily_task_title'         => __( 'Daily Tasks', 'init-user-engine' ),
             'daily_task_empty'         => __( 'No daily tasks found.', 'init-user-engine' ),
             'daily_task_load_error'    => __( 'Failed to load daily tasks.', 'init-user-engine' ),
+            /* translators: %1$d: tasks done, %2$d: total tasks. Keep the placeholders. */
+            'daily_task_summary'       => __( '%1$d/%2$d done today', 'init-user-engine' ),
+            'daily_task_reset'         => __( 'Tasks reset at midnight.', 'init-user-engine' ),
+            'daily_task_claim'         => __( 'Claim', 'init-user-engine' ),
+            'daily_task_claim_all'     => __( 'Claim all', 'init-user-engine' ),
+            'daily_task_claimed'       => __( 'Claimed', 'init-user-engine' ),
+            'daily_task_done'          => __( 'Done', 'init-user-engine' ),
+            'daily_task_auto'          => __( 'Auto', 'init-user-engine' ),
+            'daily_task_go'            => __( 'Go', 'init-user-engine' ),
+            'daily_task_claim_success' => __( 'Reward claimed!', 'init-user-engine' ),
             'inbox_title'              => __( 'Inbox', 'init-user-engine' ),
             'no_messages'              => __( 'No messages in your inbox.', 'init-user-engine' ),
             'no_messages_in_filter'    => __( 'No messages in this category.', 'init-user-engine' ),
@@ -286,6 +416,14 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'vip_error_generic'        => __( 'An error occurred during VIP purchase.', 'init-user-engine' ),
             'vip_unavailable'          => __( 'Unavailable', 'init-user-engine' ),
 
+            'vip_pay_with_coin'        => /* translators: %s = currency label (e.g. Coin, Cash) */ sprintf( __( 'Pay with %s', 'init-user-engine' ), $label_coin ),
+            'vip_pay_with_cash'        => /* translators: %s = currency label (e.g. Coin, Cash) */ sprintf( __( 'Pay with %s', 'init-user-engine' ), $label_cash ),
+            'not_enough_cash'          => /* translators: %s = currency label (e.g. Coin, Cash) */ sprintf( __( 'Not enough %s.', 'init-user-engine' ), $label_cash ),
+
+            'vip_active_already'          => __( 'Already VIP', 'init-user-engine' ),
+            'vip_purchase_disabled_note'  => __( 'VIP activation is currently disabled by the site admin.', 'init-user-engine' ),
+            'vip_stacking_disabled_note'  => __( 'You already have an active VIP. Please wait until it expires before activating it again.', 'init-user-engine' ),
+
             'referral_title'           => __( 'Invite Friends', 'init-user-engine' ),
             'referral_heading'         => __( 'Invite your friends and earn rewards', 'init-user-engine' ),
             'referral_code_label'      => __( 'Your Referral Code', 'init-user-engine' ),
@@ -315,10 +453,14 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'exchange_submit'          => __( 'Convert', 'init-user-engine' ),
             'exchange_processing'      => __( 'Processing...', 'init-user-engine' ),
             'exchange_invalid'         => __( 'Enter a valid amount.', 'init-user-engine' ),
-            'exchange_insufficient'    => __( 'Not enough Cash.', 'init-user-engine' ),
             'exchange_success'         => __( 'Exchanged successfully!', 'init-user-engine' ),
             'exchange_error'           => __( 'Exchange failed.', 'init-user-engine' ),
             'exchange_note'            => __( 'Conversion is irreversible. Please review before confirming.', 'init-user-engine' ),
+
+            'exchange_direction_cash_to_coin' => /* translators: %1$s = source currency label, %2$s = target currency label */ sprintf( __( '%1$s to %2$s', 'init-user-engine' ), $label_cash, $label_coin ),
+            'exchange_direction_coin_to_cash' => /* translators: %1$s = source currency label, %2$s = target currency label */ sprintf( __( '%1$s to %2$s', 'init-user-engine' ), $label_coin, $label_cash ),
+            'exchange_insufficient'           => /* translators: %s = currency label (e.g. Coin, Cash) */ sprintf( __( 'Not enough %s.', 'init-user-engine' ), $label_cash ),
+            'exchange_insufficient_coin'      => /* translators: %s = currency label (e.g. Coin, Cash) */ sprintf( __( 'Not enough %s.', 'init-user-engine' ), $label_coin ),
 
             'upload_avatar'            => __( 'Upload Avatar', 'init-user-engine' ),
             'avatar_drop_text'         => __( 'Drop image here or click to upload', 'init-user-engine' ),
@@ -339,6 +481,12 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'bio_placeholder'          => __( 'Short self introduction', 'init-user-engine' ),
             'new_password'             => __( 'New Password', 'init-user-engine' ),
             'leave_blank_to_keep'      => __( 'Leave blank to keep current password', 'init-user-engine' ),
+            'current_password'         => __( 'Current Password', 'init-user-engine' ),
+            'current_password_placeholder' => __( 'Required to set a new password', 'init-user-engine' ),
+            'current_password_required'    => __( 'Please enter your current password to set a new one.', 'init-user-engine' ),
+            'password_changed'             => __( 'Profile updated. Your password was changed and your other devices were signed out.', 'init-user-engine' ),
+            /* translators: 1: Field label (e.g. Bio). 2: Maximum number of characters. */
+            'field_too_long'               => __( '%1$s is too long (maximum %2$d characters).', 'init-user-engine' ),
 
             'facebook_placeholder'     => __( 'https://facebook.com/yourprofile', 'init-user-engine' ),
             'twitter_placeholder'      => __( 'https://twitter.com/yourhandle', 'init-user-engine' ),
@@ -350,6 +498,11 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'gender_male'              => __( 'Male', 'init-user-engine' ),
             'gender_female'            => __( 'Female', 'init-user-engine' ),
             'gender_other'             => __( 'Other', 'init-user-engine' ),
+
+            'dob'                      => __( 'Date of Birth', 'init-user-engine' ),
+            'dob_invalid'              => __( 'Please enter a valid date of birth.', 'init-user-engine' ),
+            'dob_future'               => __( 'Date of birth cannot be in the future.', 'init-user-engine' ),
+            'dob_too_old'              => __( 'Please enter a valid date of birth.', 'init-user-engine' ),
 
             'save'                     => __( 'Save', 'init-user-engine' ),
             'update_success'           => __( 'Profile updated successfully!', 'init-user-engine' ),
@@ -375,6 +528,11 @@ function init_plugin_suite_user_engine_enqueue_loggedin_assets() {
             'redeem_empty'              => __( 'Please enter a redeem code.', 'init-user-engine' ),
 
             'redeem_error'              => __( 'Failed to redeem code.', 'init-user-engine' ),
+
+            'redeem_vip_title'              => __( 'Redeem VIP Code', 'init-user-engine' ),
+            'redeem_vip_placeholder'        => __( 'Enter VIP code...', 'init-user-engine' ),
+            'redeem_vip_you_will_receive'   => __( 'You will receive VIP membership days.', 'init-user-engine' ),
+            'redeem_vip_success'            => __( 'VIP code redeemed successfully!', 'init-user-engine' ),
         ],
     ];
 
@@ -402,6 +560,9 @@ add_action( 'admin_enqueue_scripts', function ( $hook ) {
     if ( strpos( $hook, 'init-user-engine' ) !== false ) {
         wp_enqueue_style( 'iue-send-notice-style', INIT_PLUGIN_SUITE_IUE_ASSETS_URL . 'css/admin.css', [], INIT_PLUGIN_SUITE_IUE_VERSION );
         wp_enqueue_script( 'iue-send-notice', INIT_PLUGIN_SUITE_IUE_ASSETS_URL . 'js/admin.js', [ 'jquery' ], INIT_PLUGIN_SUITE_IUE_VERSION, true );
-        wp_localize_script( 'iue-send-notice', 'InitPluginSuiteUserEngineAdminNoticeData', [ 'nonce' => wp_create_nonce( 'iue_send_notice' ) ] );
+        wp_localize_script( 'iue-send-notice', 'InitPluginSuiteUserEngineAdminNoticeData', [
+            'nonce'              => wp_create_nonce( 'iue_send_notice' ),
+            'testTurnstileNonce' => wp_create_nonce( 'iue_test_turnstile' ),
+        ] );
     }
 } );

@@ -21,9 +21,11 @@ $exp_now      = (int) init_plugin_suite_user_engine_get_meta( $user_id, 'iue_exp
 $exp_required = init_plugin_suite_user_engine_exp_required( $level );
 
 $unread_count = (int) init_plugin_suite_user_engine_get_unread_inbox_count( $user_id );
+$task_claimable = function_exists( 'init_plugin_suite_user_engine_count_claimable_daily_tasks' ) ? (int) init_plugin_suite_user_engine_count_claimable_daily_tasks( $user_id ) : 0;
 
 $options     = get_option( INIT_PLUGIN_SUITE_IUE_OPTION );
 $rate_enable = (float) ( $options['rate_coin_per_cash'] ?? 0 );
+$vip_purchase_disabled = ! empty( $options['vip_disable_purchase'] );
 ?>
 
 <div class="iue-dashboard">
@@ -95,7 +97,12 @@ $rate_enable = (float) ( $options['rate_coin_per_cash'] ?? 0 );
 		<li>
 			<a href="#" role="button" class="iue-menu-link" data-action="daily-task">
 				<span class="iue-icon" data-iue-icon="task"></span>
-				<span><?php esc_html_e( 'Daily Tasks', 'init-user-engine' ); ?></span>
+				<span>
+					<?php esc_html_e( 'Daily Tasks', 'init-user-engine' ); ?>
+					<?php if ( $task_claimable > 0 ) : ?>
+						<span class="iue-badge"><?php echo esc_html( $task_claimable ); ?></span>
+					<?php endif; ?>
+				</span>
 			</a>
 		</li>
 		<li>
@@ -124,6 +131,14 @@ $rate_enable = (float) ( $options['rate_coin_per_cash'] ?? 0 );
 				<span><?php esc_html_e( 'Redeem Code', 'init-user-engine' ); ?></span>
 			</a>
 		</li>
+		<?php if ( ! $vip_purchase_disabled ) : ?>
+		<li>
+			<a href="#" role="button" class="iue-menu-link" data-action="redeem-vip-code">
+				<span class="iue-icon" data-iue-icon="crown"></span>
+				<span><?php esc_html_e( 'Redeem VIP Code', 'init-user-engine' ); ?></span>
+			</a>
+		</li>
+		<?php endif; ?>
 		<li>
 			<a href="#" role="button" class="iue-menu-link" data-action="edit-profile">
 				<span class="iue-icon" data-iue-icon="user"></span>

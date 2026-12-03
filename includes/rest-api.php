@@ -30,6 +30,17 @@ function init_plugin_suite_user_engine_register_rest_routes() {
         },
     ] );
 
+	// GET /balance – Số dư Coin/Cash hiện tại (đồng bộ số dư trực tiếp).
+	register_rest_route(
+		$namespace,
+		'/balance',
+		array(
+			'methods'             => 'GET',
+			'callback'            => 'init_plugin_suite_user_engine_api_get_balance',
+			'permission_callback' => 'is_user_logged_in',
+		)
+	);
+
     // POST /claim-reward – Nhận thưởng sau khi online 10 phút
     register_rest_route( $namespace, '/claim-reward', [
         'methods'             => 'POST',
@@ -174,10 +185,28 @@ function init_plugin_suite_user_engine_register_rest_routes() {
         },
     ] );
 
+    // POST /exchange-reverse – Convert Coin to Cash
+    register_rest_route( $namespace, '/exchange-reverse', [
+        'methods'             => 'POST',
+        'callback'            => 'init_plugin_suite_user_engine_api_exchange_coin_to_cash',
+        'permission_callback' => function () {
+            return is_user_logged_in();
+        },
+    ] );
+
     // POST /redeem-code – Áp dụng mã redeem
     register_rest_route( $namespace, '/redeem-code', [
         'methods'             => 'POST',
         'callback'            => 'init_plugin_suite_user_engine_api_redeem_code',
+        'permission_callback' => function () {
+            return is_user_logged_in();
+        },
+    ] );
+
+    // POST /redeem-vip-code – Áp dụng mã VIP code
+    register_rest_route( $namespace, '/redeem-vip-code', [
+        'methods'             => 'POST',
+        'callback'            => 'init_plugin_suite_user_engine_api_redeem_vip_code',
         'permission_callback' => function () {
             return is_user_logged_in();
         },
@@ -470,9 +499,30 @@ function init_plugin_suite_user_engine_api_register_user( WP_REST_Request $reque
 
     do_action( 'init_plugin_suite_user_engine_after_register', $user_id );
 
+    // ---- Optional: auto-login right after registration (opt-in, default off) ----
+    $auto_login = ! empty( $settings['login_after_register'] );
+
+    if ( $auto_login ) {
+        $new_user = get_userdata( $user_id );
+
+        if ( $new_user ) {
+            wp_clear_auth_cookie();
+            wp_set_current_user( $user_id );
+            wp_set_auth_cookie( $user_id, true );
+
+            /** This action is documented in wp-includes/user.php */
+            do_action( 'wp_login', $new_user->user_login, $new_user );
+        } else {
+            $auto_login = false;
+        }
+    }
+
     return new WP_REST_Response( [
-        'status'  => 'registered',
-        'message' => __( 'Registration successful. You can now log in.', 'init-user-engine' ),
+        'status'      => 'registered',
+        'message'     => $auto_login
+            ? __( 'Welcome! Logging you in…', 'init-user-engine' )
+            : __( 'Registration successful. You can now log in.', 'init-user-engine' ),
+        'auto_login'  => $auto_login,
     ], 200 );
 }
 
@@ -522,8 +572,45 @@ function init_plugin_suite_user_engine_validate_captcha($token, $user_answer) {
     return true;
 }
 
-// Handle daily check-in, reward EXP/coin, update streak and milestones
+/**
+ * POST /checkin - run the check-in for the current user, one request at a time.
+ *
+ * The check-in reads, charges and writes the same user meta, so overlapping
+ * requests must never run together (no double reward, no double charge).
+ * Guarded by the atomic per-user lock (see includes/wallet.php), which is
+ * released automatically even after a fatal error.
+ *
+ * Optional JSON body (all used by the streak recovery flow):
+ * - prompt_restore (bool): if the user may keep a broken streak, answer with
+ *   status "restore_available" instead of checking in. Nothing is changed.
+ * - restore_streak (bool): pay Coin for the missed days and keep the streak.
+ * - restore_cost (int):    the price the user was shown; rejected if it changed.
+ *
+ * @param WP_REST_Request $request Request object.
+ * @return WP_REST_Response|WP_Error
+ */
 function init_plugin_suite_user_engine_api_checkin( WP_REST_Request $request ) {
+	$user_id = get_current_user_id();
+
+	// Atomic per-user lock (1.6.8): the old transient mutex was a get-then-set,
+	// so two requests arriving together could both pass it.
+	if ( ! init_plugin_suite_user_engine_lock_user( $user_id, 5 ) ) {
+		return new WP_Error(
+			'busy',
+			__( 'Another check-in is in progress. Please wait a moment.', 'init-user-engine' ),
+			array( 'status' => 409 )
+		);
+	}
+
+	try {
+		return init_plugin_suite_user_engine_do_checkin( $request );
+	} finally {
+		init_plugin_suite_user_engine_unlock_user( $user_id );
+	}
+}
+
+// Handle daily check-in, reward EXP/coin, update streak and milestones
+function init_plugin_suite_user_engine_do_checkin( WP_REST_Request $request ) {
     $user_id = get_current_user_id();
     if ( ! $user_id ) {
         return new WP_Error( 'unauthorized', 'Unauthorized', [ 'status' => 401 ] );
@@ -538,9 +625,26 @@ function init_plugin_suite_user_engine_api_checkin( WP_REST_Request $request ) {
         return new WP_REST_Response( [ 'status' => 'already_checked_in' ], 200 );
     }
 
+	// Paid streak recovery (opt-in in Settings; $restore is null when disabled or not applicable).
+	$restore      = init_plugin_suite_user_engine_get_streak_restore_offer( $user_id );
+	$restore_paid = null;
+
+	if ( rest_sanitize_boolean( $request->get_param( 'restore_streak' ) ) ) {
+		// Charges only if the offer is still valid and the price matches what the user saw.
+		$restore_paid = init_plugin_suite_user_engine_pay_streak_restore( $user_id, $restore, $request->get_param( 'restore_cost' ) );
+
+		if ( is_wp_error( $restore_paid ) ) {
+			return $restore_paid;
+		}
+	} elseif ( $restore && rest_sanitize_boolean( $request->get_param( 'prompt_restore' ) ) ) {
+		// Let the user decide first; nothing has been changed or charged yet.
+		return new WP_REST_Response( array_merge( array( 'status' => 'restore_available' ), $restore ), 200 );
+	}
+
+	// A paid restore keeps the streak alive: the missed days are covered, today counts as +1.
     // Tính hôm qua dựa trên timezone site (tránh lệch UTC)
     $yesterday = gmdate( 'Y-m-d', strtotime( '-1 day', current_time( 'timestamp' ) ) );
-    $streak    = ( $last === $yesterday ) ? $streak + 1 : 1;
+    $streak    = ( $last === $yesterday || $restore_paid ) ? $streak + 1 : 1;
     $total    += 1;
 
     init_plugin_suite_user_engine_update_meta( $user_id, 'iue_checkin_last', $today );
@@ -629,9 +733,24 @@ function init_plugin_suite_user_engine_api_checkin( WP_REST_Request $request ) {
         'cash'   => $cash_added,
     ] );
 
+	if ( $restore_paid ) {
+		/**
+		 * Fires after a member paid Coin to keep their check-in streak.
+		 *
+		 * @since 1.6.5
+		 *
+		 * @param int $user_id     User ID.
+		 * @param int $missed_days Missed days that were covered.
+		 * @param int $cost        Coin charged.
+		 * @param int $streak      The streak after today's check-in.
+		 */
+		do_action( 'init_plugin_suite_user_engine_streak_restored', $user_id, $restore_paid['missed_days'], $restore_paid['cost'], $streak );
+	}
+
     return new WP_REST_Response( [
         'status'            => 'success',
         'streak'            => $streak,
+		'streak_restored'   => (bool) $restore_paid,
         'exp'               => $new_exp_data['current_exp'],
         'coin'              => $new_coin,
         'cash'              => $new_cash,
@@ -642,12 +761,59 @@ function init_plugin_suite_user_engine_api_checkin( WP_REST_Request $request ) {
     ], 200 );
 }
 
-// Handle bonus claim after being online for X minutes
+/**
+ * GET /balance - current Coin and Cash of the signed-in user, read from the database.
+ *
+ * Used by the live balance sync to refresh a page restored from the back/forward
+ * cache, or whenever a script needs the exact balance.
+ *
+ * @since 1.6.9
+ *
+ * @return WP_REST_Response
+ */
+function init_plugin_suite_user_engine_api_get_balance() {
+	$response = rest_ensure_response( init_plugin_suite_user_engine_get_balances( get_current_user_id() ) );
+	$response->header( 'Cache-Control', 'no-store, private' );
+
+	return $response;
+}
+
+/**
+ * POST /claim-reward - pay the "stay online" bonus, at most once per check-in.
+ *
+ * Runs under the per-user lock: without it, several parallel requests could all
+ * read iue_checkin_rewarded = false and each pay the bonus.
+ *
+ * @param WP_REST_Request $request Request object.
+ * @return WP_REST_Response|WP_Error
+ */
 function init_plugin_suite_user_engine_api_claim_reward( WP_REST_Request $request ) {
+	$user_id = get_current_user_id();
+	if ( ! $user_id ) {
+		return new WP_Error( 'unauthorized', 'Unauthorized', array( 'status' => 401 ) );
+	}
+
+	if ( ! init_plugin_suite_user_engine_lock_user( $user_id, 5 ) ) {
+		return init_plugin_suite_user_engine_busy_error();
+	}
+
+	try {
+		return init_plugin_suite_user_engine_do_claim_reward( $request );
+	} finally {
+		init_plugin_suite_user_engine_unlock_user( $user_id );
+	}
+}
+
+/**
+ * Pay the online bonus. Must run while holding the per-user lock.
+ *
+ * @since 1.6.8 Split out of init_plugin_suite_user_engine_api_claim_reward().
+ *
+ * @param WP_REST_Request $request Request object.
+ * @return WP_REST_Response|WP_Error
+ */
+function init_plugin_suite_user_engine_do_claim_reward( WP_REST_Request $request ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Kept for symmetry with the REST callback.
     $user_id = get_current_user_id();
-    if ( ! $user_id ) {
-        return new WP_Error( 'unauthorized', 'Unauthorized', [ 'status' => 401 ] );
-    }
 
     $now          = current_time( 'timestamp' );
     $today        = init_plugin_suite_user_engine_today();
@@ -726,328 +892,624 @@ function init_plugin_suite_user_engine_api_claim_reward( WP_REST_Request $reques
     ], 200 );
 }
 
-// Upload ảnh avatar
+/**
+ * REST POST /avatar: upload a new avatar.
+ *
+ * The image is cropped to a centered square and saved once for each size set in
+ * Settings → Avatar → Avatar Sizes (default 50, 80 and 150 px). The original file
+ * is not kept (except a GIF for VIPs when allowed), so the sizes of an avatar never
+ * change after upload.
+ *
+ * @since 1.7.8 Sizes come from the settings; photos taken in portrait are turned upright.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return array|WP_Error
+ */
 function init_plugin_suite_user_engine_api_upload_avatar( WP_REST_Request $request ) {
-    if ( ! is_user_logged_in() ) {
-        return new WP_Error( 'unauthorized', 'Not logged in.', [ 'status' => 403 ] );
-    }
+	if ( ! is_user_logged_in() ) {
+		return new WP_Error( 'unauthorized', 'Not logged in.', array( 'status' => 403 ) );
+	}
 
-    // Guard: policy + VIP + per-user ban
-    $user_id = get_current_user_id();
-    if ( ! init_plugin_suite_user_engine_can_upload_avatar( $user_id ) ) {
-        return new WP_Error(
-            'forbidden_avatar_upload',
-            __( 'You are not allowed to upload an avatar.', 'init-user-engine' ),
-            [ 'status' => 403 ]
-        );
-    }
+	// Guard: policy + VIP + per-user ban.
+	$user_id = get_current_user_id();
+	if ( ! init_plugin_suite_user_engine_can_upload_avatar( $user_id ) ) {
+		// The upload button is hidden from members who cannot upload, so this is a bypass attempt.
+		init_plugin_suite_user_engine_security_event( 'rest/' . INIT_PLUGIN_SUITE_IUE_NAMESPACE . '/avatar', 'forbidden_avatar_upload' );
 
-    $file = $request->get_file_params()['avatar'] ?? null;
-    if ( ! $file || ! $file['tmp_name'] ) {
-        return new WP_Error( 'no_file', 'No file uploaded.', [ 'status' => 400 ] );
-    }
+		return new WP_Error(
+			'forbidden_avatar_upload',
+			__( 'You are not allowed to upload an avatar.', 'init-user-engine' ),
+			array( 'status' => 403 )
+		);
+	}
 
-    // === Enforce max size (MB) from settings (0 = no limit)
-    $settings = get_option( INIT_PLUGIN_SUITE_IUE_OPTION, [] );
-    $max_mb   = isset( $settings['avatar_max_upload_mb'] ) && is_numeric( $settings['avatar_max_upload_mb'] )
-        ? max( 0, (float) $settings['avatar_max_upload_mb'] )
-        : 0.0;
+	$files = $request->get_file_params();
+	$file  = $files['avatar'] ?? null;
+	if ( ! is_array( $file ) || empty( $file['tmp_name'] ) || ! is_string( $file['tmp_name'] ) ) {
+		return new WP_Error( 'no_file', __( 'No file uploaded.', 'init-user-engine' ), array( 'status' => 400 ) );
+	}
 
-    if ( $max_mb > 0 && ! empty( $file['size'] ) && ( (int) $file['size'] > $max_mb * 1024 * 1024 ) ) {
-        return new WP_Error(
-            'file_too_large',
-            sprintf(
-                /* translators: %s = max size in MB */
-                __( 'Image too large (max %sMB)', 'init-user-engine' ),
-                rtrim( rtrim( number_format( (float) $max_mb, 2, '.', '' ), '0' ), '.' )
-            ),
-            [ 'status' => 400 ]
-        );
-    }
+	// 1.7.6: giới hạn số lần upload / giờ (chống spam đầy ổ đĩa).
+	$rate = init_plugin_suite_user_engine_avatar_rate_limit( $user_id );
+	if ( is_wp_error( $rate ) ) {
+		return $rate;
+	}
 
-    require_once ABSPATH . 'wp-admin/includes/file.php';
-    require_once ABSPATH . 'wp-admin/includes/image.php';
+	// Avatar hiện tại, để xoá file cũ sau khi lưu avatar mới thành công.
+	$previous_avatar = (string) get_user_meta( $user_id, 'iue_custom_avatar', true );
 
-    $upload_dir    = wp_upload_dir();
-    $avatar_subdir = '/init-user-engine/avatars/';
-    $avatar_dir    = $upload_dir['basedir'] . $avatar_subdir;
+	// Enforce max size (MB) from settings (0 = no limit).
+	$settings = get_option( INIT_PLUGIN_SUITE_IUE_OPTION, array() );
+	$settings = is_array( $settings ) ? $settings : array();
+	$max_mb   = isset( $settings['avatar_max_upload_mb'] ) && is_numeric( $settings['avatar_max_upload_mb'] )
+		? max( 0, (float) $settings['avatar_max_upload_mb'] )
+		: 0.0;
 
-    if ( ! file_exists( $avatar_dir ) ) {
-        wp_mkdir_p( $avatar_dir );
-    }
+	$too_large = new WP_Error(
+		'file_too_large',
+		sprintf(
+			/* translators: %s = max size in MB */
+			__( 'Image too large (max %sMB)', 'init-user-engine' ),
+			rtrim( rtrim( number_format( (float) $max_mb, 2, '.', '' ), '0' ), '.' )
+		),
+		array( 'status' => 400 )
+	);
 
-    // Let WP sanitize + unique + move như bình thường
-    $move = wp_handle_upload( $file, [ 'test_form' => false, 'upload_error_handler' => null ] );
-    if ( isset( $move['error'] ) ) {
-        return new WP_Error( 'upload_failed', $move['error'], [ 'status' => 500 ] );
-    }
+	if ( $max_mb > 0 && ! empty( $file['size'] ) && ( (int) $file['size'] > $max_mb * 1024 * 1024 ) ) {
+		return $too_large;
+	}
 
-    // Double-check size sau khi WP xử lý
-    if ( $max_mb > 0 ) {
-        $moved_size = @filesize( $move['file'] );
-        if ( $moved_size && $moved_size > $max_mb * 1024 * 1024 ) {
-            wp_delete_file( $move['file'] );
-            return new WP_Error(
-                'file_too_large',
-                sprintf(
-                    /* translators: %s = max size in MB */
-                    __( 'Image too large (max %sMB)', 'init-user-engine' ),
-                    rtrim( rtrim( number_format( (float) $max_mb, 2, '.', '' ), '0' ), '.' )
-                ),
-                [ 'status' => 400 ]
-            );
-        }
-    }
+	require_once ABSPATH . 'wp-admin/includes/file.php';
+	require_once ABSPATH . 'wp-admin/includes/image.php';
 
-    $tmp_file  = $move['file'];
-    $mime_type = ! empty( $move['type'] ) ? strtolower( (string) $move['type'] ) : '';
-    $ext       = strtolower( pathinfo( $tmp_file, PATHINFO_EXTENSION ) );
+	$upload_dir = wp_upload_dir();
+	$avatar_dir = trailingslashit( $upload_dir['basedir'] ) . 'init-user-engine/avatars/';
 
-    $editor = wp_get_image_editor( $tmp_file );
-    if ( is_wp_error( $editor ) ) {
-        wp_delete_file( $tmp_file );
-        return $editor;
-    }
+	if ( ! file_exists( $avatar_dir ) ) {
+		wp_mkdir_p( $avatar_dir );
+	}
 
-    $size   = $editor->get_size();
-    $short  = min( $size['width'], $size['height'] );
-    $x      = max( 0, (int) floor( ( $size['width']  - $short ) / 2 ) );
-    $y      = max( 0, (int) floor( ( $size['height'] - $short ) / 2 ) );
+	// Let WP sanitize + unique + move như bình thường.
+	// 1.7.6: chỉ nhận file ảnh (jpg/png/gif/webp), WP kiểm tra cả đuôi file lẫn nội dung thật.
+	$move = wp_handle_upload(
+		$file,
+		array(
+			'test_form' => false,
+			'test_type' => true,
+			'mimes'     => init_plugin_suite_user_engine_avatar_mimes(),
+		)
+	);
+	if ( isset( $move['error'] ) ) {
+		return new WP_Error( 'upload_failed', $move['error'], array( 'status' => 500 ) );
+	}
 
-    $timestamp = time();
-    $basename  = "avatar-{$user_id}-{$timestamp}";
+	$tmp_file = $move['file'];
 
-    // VIP flag + chỉ giữ ORIGINAL mặc định khi là GIF
-    $is_vip            = init_plugin_suite_user_engine_is_vip( $user_id );
-    $vip_keep_flag     = ! empty( $settings['avatar_vip_keep_original'] ) && $is_vip;
-    $default_keep_orig = $vip_keep_flag && ( $mime_type === 'image/gif' || $ext === 'gif' );
+	// Double-check size sau khi WP xử lý.
+	if ( $max_mb > 0 ) {
+		$moved_size = (int) filesize( $tmp_file );
+		if ( $moved_size > $max_mb * 1024 * 1024 ) {
+			wp_delete_file( $tmp_file );
+			return $too_large;
+		}
+	}
 
-    // Filter cho phép override quyết định giữ original
-    $keep_original = apply_filters(
-        'init_plugin_suite_user_engine_should_keep_original',
-        $default_keep_orig,
-        $user_id,
-        $mime_type,
-        $ext,
-        $settings
-    );
+	$mime_type = ! empty( $move['type'] ) ? strtolower( (string) $move['type'] ) : '';
+	$ext       = strtolower( pathinfo( $tmp_file, PATHINFO_EXTENSION ) );
 
-    $url_orig = '';
-    if ( $keep_original ) {
-        // Lưu file gốc cạnh các size, hậu tố -orig.(ext gốc nếu hợp lệ, fallback gif->gif luôn)
-        $save_ext = ( $ext ?: 'gif' );
-        $allowed_ext = [ 'gif', 'jpg', 'jpeg', 'png', 'webp' ];
-        if ( ! in_array( $save_ext, $allowed_ext, true ) ) {
-            $save_ext = 'gif';
-        }
+	$editor = wp_get_image_editor( $tmp_file );
+	if ( is_wp_error( $editor ) ) {
+		wp_delete_file( $tmp_file );
+		return $editor;
+	}
 
-        $orig_name = wp_unique_filename( $avatar_dir, "{$basename}-orig.{$save_ext}" );
-        $orig_path = trailingslashit( $avatar_dir ) . $orig_name;
+	// 1.7.8: ảnh chụp dọc bằng điện thoại (EXIF Orientation) bị nằm ngang → xoay lại cho đúng chiều trước khi cắt.
+	if ( method_exists( $editor, 'maybe_exif_rotate' ) ) {
+		$editor->maybe_exif_rotate();
+	}
 
-        if ( ! @copy( $tmp_file, $orig_path ) ) {
-            // Nếu copy fail, thử save lại (có thể mất animation)
-            $editor_orig = wp_get_image_editor( $tmp_file );
-            if ( ! is_wp_error( $editor_orig ) ) {
-                $editor_orig->save( $orig_path );
-            } else {
-                wp_delete_file( $tmp_file );
-                return new WP_Error( 'save_original_failed', __( 'Could not save original file.', 'init-user-engine' ), [ 'status' => 500 ] );
-            }
-        }
+	$size  = $editor->get_size();
+	$short = min( $size['width'], $size['height'] );
+	$x     = max( 0, (int) floor( ( $size['width'] - $short ) / 2 ) );
+	$y     = max( 0, (int) floor( ( $size['height'] - $short ) / 2 ) );
 
-        $url_orig = $upload_dir['baseurl'] . str_replace( $upload_dir['basedir'], '', $orig_path );
-        update_user_meta( $user_id, 'iue_custom_avatar', esc_url_raw( $url_orig ) );
-    }
+	$basename = 'avatar-' . $user_id . '-' . time();
 
-    // ===== Tạo bản 50/80 (crop vuông trung tâm) =====
-    // 50x50
-    $editor->crop( $x, $y, $short, $short );
-    $editor->resize( 50, 50, true );
-    $saved_50 = $editor->save( "{$avatar_dir}{$basename}-50.jpg" );
+	// VIP flag + chỉ giữ ORIGINAL mặc định khi là GIF.
+	$is_vip            = init_plugin_suite_user_engine_is_vip( $user_id );
+	$vip_keep_flag     = ! empty( $settings['avatar_vip_keep_original'] ) && $is_vip;
+	$default_keep_orig = $vip_keep_flag && ( 'image/gif' === $mime_type || 'gif' === $ext );
 
-    // 80x80
-    $editor80 = wp_get_image_editor( $tmp_file );
-    if ( ! is_wp_error( $editor80 ) ) {
-        $editor80->crop( $x, $y, $short, $short );
-        $editor80->resize( 80, 80, true );
-        $saved_80 = $editor80->save( "{$avatar_dir}{$basename}-80.jpg" );
-    } else {
-        $saved_80 = null;
-    }
+	// Filter cho phép override quyết định giữ original.
+	$keep_original = apply_filters(
+		'init_plugin_suite_user_engine_should_keep_original',
+		$default_keep_orig,
+		$user_id,
+		$mime_type,
+		$ext,
+		$settings
+	);
 
-    // Xong việc với file tạm do WP upload
-    wp_delete_file( $tmp_file );
+	$saved_paths = array();
+	$url_orig    = '';
 
-    if ( is_wp_error( $saved_50 ) ) {
-        return $saved_50;
-    }
+	if ( $keep_original ) {
+		// Lưu file gốc cạnh các size, hậu tố -orig.(ext gốc nếu hợp lệ, fallback gif).
+		$save_ext  = in_array( $ext, array( 'gif', 'jpg', 'jpeg', 'png', 'webp' ), true ) ? $ext : 'gif';
+		$orig_path = $avatar_dir . wp_unique_filename( $avatar_dir, "{$basename}-orig.{$save_ext}" );
 
-    $url_50 = $upload_dir['baseurl'] . str_replace( $upload_dir['basedir'], '', $saved_50['path'] );
-    $url_80 = ( isset( $saved_80['path'] ) && $saved_80['path'] )
-        ? $upload_dir['baseurl'] . str_replace( $upload_dir['basedir'], '', $saved_80['path'] )
-        : '';
+		if ( ! copy( $tmp_file, $orig_path ) ) {
+			// Nếu copy fail, thử save lại (có thể mất animation).
+			$editor_orig = wp_get_image_editor( $tmp_file );
+			$saved_orig  = is_wp_error( $editor_orig ) ? $editor_orig : $editor_orig->save( $orig_path );
 
-    // Nếu KHÔNG giữ original → meta trỏ về 50 như cũ
-    if ( ! $keep_original ) {
-        update_user_meta( $user_id, 'iue_custom_avatar', esc_url_raw( $url_50 ) );
-    }
+			if ( is_wp_error( $saved_orig ) ) {
+				wp_delete_file( $tmp_file );
+				return new WP_Error( 'save_original_failed', __( 'Could not save original file.', 'init-user-engine' ), array( 'status' => 500 ) );
+			}
 
-    return [
-        'url_50'   => esc_url_raw( $url_50 ),
-        'url_80'   => esc_url_raw( $url_80 ),
-        'url_orig' => $keep_original ? esc_url_raw( $url_orig ) : '',
-    ];
+			$orig_path = $saved_orig['path'];
+		}
+
+		$saved_paths[] = $orig_path;
+		$url_orig      = init_plugin_suite_user_engine_avatar_path_to_url( $orig_path );
+	}
+
+	// ===== 1.7.8: cắt vuông trung tâm 1 lần, rồi thu nhỏ dần từ size lớn nhất xuống =====
+	// Chỉ mở file gốc 1 lần thay vì mỗi size 1 lần (ảnh gốc có thể nặng vài MB).
+	$sizes = array_reverse( init_plugin_suite_user_engine_get_avatar_sizes() );
+	$urls  = array();
+	$error = $editor->crop( $x, $y, $short, $short );
+
+	if ( ! is_wp_error( $error ) ) {
+		foreach ( $sizes as $px ) {
+			$current = $editor->get_size();
+
+			// Ảnh nhỏ hơn size cần cắt: giữ nguyên, không phóng to; đã lưu 1 bản y hệt thì dùng lại.
+			if ( $current['width'] <= $px && ! empty( $urls ) ) {
+				$urls[ $px ] = end( $urls );
+				continue;
+			}
+
+			if ( $current['width'] > $px ) {
+				$resized = $editor->resize( $px, $px, true );
+				if ( is_wp_error( $resized ) ) {
+					$error = $resized;
+					break;
+				}
+			}
+
+			$saved = $editor->save( "{$avatar_dir}{$basename}-{$px}.jpg", 'image/jpeg' );
+			if ( is_wp_error( $saved ) ) {
+				$error = $saved;
+				break;
+			}
+
+			$saved_paths[] = $saved['path'];
+			$urls[ $px ]   = init_plugin_suite_user_engine_avatar_path_to_url( $saved['path'] );
+		}
+	}
+
+	// Xong việc với file tạm do WP upload.
+	wp_delete_file( $tmp_file );
+
+	// Lỗi: xoá các file vừa tạo, avatar cũ giữ nguyên.
+	if ( is_wp_error( $error ) ) {
+		foreach ( $saved_paths as $path ) {
+			wp_delete_file( $path );
+		}
+		return $error;
+	}
+
+	ksort( $urls );
+
+	// Chỉ cập nhật meta khi mọi file đã lưu xong (trước 1.7.8, lỗi ở bước cắt ảnh để lại meta trỏ vào file GIF gốc).
+	update_user_meta( $user_id, 'iue_custom_avatar', esc_url_raw( $keep_original ? $url_orig : reset( $urls ) ) );
+	update_user_meta( $user_id, 'iue_custom_avatar_sizes', array_map( 'esc_url_raw', $urls ) );
+
+	// 1.7.6: xoá các file của avatar cũ để thư mục không phình mãi.
+	if ( '' !== $previous_avatar
+		&& init_plugin_suite_user_engine_avatar_prefix( $user_id, $previous_avatar ) !== $basename
+	) {
+		init_plugin_suite_user_engine_delete_avatar_files( $user_id, $previous_avatar );
+	}
+
+	$url_list = array_values( $urls );
+
+	return array(
+		'sizes'    => $keep_original ? array( 0 => esc_url_raw( $url_orig ) ) : array_map( 'esc_url_raw', $urls ),
+		'url_orig' => $keep_original ? esc_url_raw( $url_orig ) : '',
+		// Kept for code written before 1.7.8: smallest and second smallest size.
+		'url_50'   => esc_url_raw( $url_list[0] ),
+		'url_80'   => esc_url_raw( $url_list[1] ?? $url_list[0] ),
+	);
 }
 
-// Xóa ảnh avatar về dùng mặc định
-function init_plugin_suite_user_engine_api_remove_avatar( WP_REST_Request $request ) {
-    $user_id = get_current_user_id();
-    if ( ! $user_id ) {
-        return new WP_Error( 'unauthorized', 'Unauthorized', [ 'status' => 401 ] );
-    }
+/**
+ * Public URL of a file saved in the uploads folder.
+ *
+ * @since 1.7.8
+ *
+ * @param string $path Absolute path of the file.
+ * @return string URL.
+ */
+function init_plugin_suite_user_engine_avatar_path_to_url( $path ) {
+	$upload_dir = wp_upload_dir();
 
-    // Guard: preserve evidence when user is banned from avatar changes
-    $ban_val = get_user_meta( $user_id, 'iue_avatar_ban', true );
-    if ( $ban_val !== '' && $ban_val !== null && $ban_val !== '0' && $ban_val !== 0 ) {
-        return new WP_Error(
-            'avatar_locked',
-            __( 'Avatar removal is locked for review.', 'init-user-engine' ),
-            [ 'status' => 423 ] // 423 Locked
-        );
-    }
-
-    /**
-     * Allow project-level override (e.g. moderators).
-     * Return false to block removal even if not banned.
-     */
-    $can_remove = (bool) apply_filters( 'init_user_engine_can_remove_avatar', true, $user_id, $ban_val );
-    if ( ! $can_remove ) {
-        return new WP_Error(
-            'forbidden_remove_avatar',
-            __( 'You are not allowed to remove the avatar.', 'init-user-engine' ),
-            [ 'status' => 403 ]
-        );
-    }
-
-    $avatar_url = get_user_meta( $user_id, 'iue_custom_avatar', true );
-
-    if ( $avatar_url ) {
-        $upload_dir = wp_upload_dir();
-        $base_url   = $upload_dir['baseurl'];
-        $base_dir   = $upload_dir['basedir'];
-
-        if ( strpos( $avatar_url, $base_url ) === 0 ) {
-            $relative_path = ltrim( str_replace( $base_url, '', $avatar_url ), '/' );
-            $avatar_path = $base_dir . '/' . $relative_path;
-
-            $filename = basename( $avatar_path );
-            $basename = preg_replace( '/-\d+\.(jpg|jpeg|png|webp)$/i', '', $filename );
-
-            $avatar_dir = dirname( $avatar_path );
-            $sizes = [ 50, 80 ];
-
-            foreach ( $sizes as $size ) {
-                $path = "{$avatar_dir}/{$basename}-{$size}.jpg";
-                if ( file_exists( $path ) ) {
-                    wp_delete_file( $path );
-                }
-            }
-        }
-
-        delete_user_meta( $user_id, 'iue_custom_avatar' );
-    }
-
-    $default_avatar_url = get_avatar_url( $user_id, [ 'size' => 50 ] );
-
-    return rest_ensure_response([
-        'success' => true,
-        'url'     => esc_url( $default_avatar_url ),
-    ]);
+	return $upload_dir['baseurl'] . str_replace( $upload_dir['basedir'], '', $path );
 }
 
-// Lấy dữ liệu người dùng
+/**
+ * Default avatar URLs of a user (Gravatar, or the local SVG), keyed by size.
+ *
+ * @since 1.7.8
+ *
+ * @param int $user_id User ID.
+ * @return string[] Size => URL.
+ */
+function init_plugin_suite_user_engine_default_avatar_urls( $user_id ) {
+	$urls = array();
+
+	foreach ( init_plugin_suite_user_engine_get_avatar_sizes() as $px ) {
+		$urls[ $px ] = esc_url_raw( get_avatar_url( $user_id, array( 'size' => $px ) ) );
+	}
+
+	return $urls;
+}
+
+/**
+ * REST POST /avatar/remove: remove the custom avatar and go back to the default one.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
+function init_plugin_suite_user_engine_api_remove_avatar( WP_REST_Request $request ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- REST callback signature.
+	$user_id = get_current_user_id();
+	if ( ! $user_id ) {
+		return new WP_Error( 'unauthorized', 'Unauthorized', array( 'status' => 401 ) );
+	}
+
+	// Guard: preserve evidence when user is banned from avatar changes.
+	$ban_val = get_user_meta( $user_id, 'iue_avatar_ban', true );
+	if ( '' !== $ban_val && null !== $ban_val && '0' !== $ban_val && 0 !== $ban_val ) {
+		return new WP_Error(
+			'avatar_locked',
+			__( 'Avatar removal is locked for review.', 'init-user-engine' ),
+			array( 'status' => 423 ) // 423 Locked.
+		);
+	}
+
+	/**
+	 * Allow project-level override (e.g. moderators).
+	 * Return false to block removal even if not banned.
+	 */
+	$can_remove = (bool) apply_filters( 'init_user_engine_can_remove_avatar', true, $user_id, $ban_val );
+	if ( ! $can_remove ) {
+		return new WP_Error(
+			'forbidden_remove_avatar',
+			__( 'You are not allowed to remove the avatar.', 'init-user-engine' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$avatar_url = get_user_meta( $user_id, 'iue_custom_avatar', true );
+
+	if ( $avatar_url ) {
+		// 1.7.6: xoá đủ các size + orig, chỉ trong thư mục avatar của plugin và đúng file của user này.
+		init_plugin_suite_user_engine_delete_avatar_files( $user_id, $avatar_url );
+	}
+
+	delete_user_meta( $user_id, 'iue_custom_avatar' );
+	delete_user_meta( $user_id, 'iue_custom_avatar_sizes' );
+
+	return rest_ensure_response(
+		array(
+			'success' => true,
+			'url'     => esc_url_raw( get_avatar_url( $user_id, array( 'size' => 50 ) ) ),
+			'sizes'   => init_plugin_suite_user_engine_default_avatar_urls( $user_id ),
+		)
+	);
+}
+
+/**
+ * REST GET /profile/me: data for the Edit Profile modal.
+ *
+ * @since 1.7.6 Also returns the field length limits and whether the current password is required.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
 function init_plugin_suite_user_engine_api_get_profile( WP_REST_Request $request ) {
-    $user_id = get_current_user_id();
-    if ( ! $user_id ) {
-        return new WP_Error( 'unauthorized', 'Unauthorized', [ 'status' => 401 ] );
-    }
+	$user_id = get_current_user_id();
+	if ( ! $user_id ) {
+		return new WP_Error( 'unauthorized', __( 'Unauthorized', 'init-user-engine' ), array( 'status' => 401 ) );
+	}
 
-    $user = get_userdata( $user_id );
+	$user = get_userdata( $user_id );
+	if ( ! $user ) {
+		return new WP_Error( 'unauthorized', __( 'Unauthorized', 'init-user-engine' ), array( 'status' => 401 ) );
+	}
 
-    $profile = [
-        'display_name' => $user->display_name,
-        'bio'          => get_user_meta( $user_id, 'description', true ),
-        'facebook'     => get_user_meta( $user_id, 'iue_facebook', true ),
-        'twitter'      => get_user_meta( $user_id, 'iue_twitter', true ),
-        'discord'      => get_user_meta( $user_id, 'iue_discord', true ),
-        'website'      => get_user_meta( $user_id, 'iue_website', true ),
-        'gender'       => get_user_meta( $user_id, 'iue_gender', true ),
-    ];
+	$profile = array(
+		'display_name'             => $user->display_name,
+		// The bio may hold entities added by kses (& → &amp;): show the text the member typed.
+		'bio'                      => wp_specialchars_decode( (string) get_user_meta( $user_id, 'description', true ), ENT_QUOTES ),
+		'facebook'                 => (string) get_user_meta( $user_id, 'iue_facebook', true ),
+		'twitter'                  => (string) get_user_meta( $user_id, 'iue_twitter', true ),
+		'discord'                  => (string) get_user_meta( $user_id, 'iue_discord', true ),
+		'website'                  => (string) get_user_meta( $user_id, 'iue_website', true ),
+		'gender'                   => (string) get_user_meta( $user_id, 'iue_gender', true ),
+		'dob'                      => (string) get_user_meta( $user_id, 'iue_dob', true ),
 
-    return rest_ensure_response( $profile );
+		// Display name change limit (days = 0 means no limit for this user).
+		'display_name_limit'       => init_plugin_suite_user_engine_get_display_name_limit_data( $user_id ),
+
+		// 1.7.6: maximum characters per field and password rules, for the form.
+		'limits'                   => init_plugin_suite_user_engine_get_profile_field_limits(),
+		'require_current_password' => init_plugin_suite_user_engine_requires_current_password( $user_id ),
+	);
+
+	return rest_ensure_response( $profile );
 }
 
-// Cập nhật thông tin
+/**
+ * REST POST /profile/update: save the Edit Profile modal.
+ *
+ * Every field is checked before anything is saved: a field that is too long,
+ * a wrong link or a wrong current password returns an error and nothing is changed.
+ *
+ * @since 1.7.6 Length limits, strict validation, rate limit, current password for password changes.
+ *
+ * @param WP_REST_Request $request Request.
+ * @return WP_REST_Response|WP_Error
+ */
 function init_plugin_suite_user_engine_api_update_profile( WP_REST_Request $request ) {
-    $user_id = get_current_user_id();
-    if ( ! $user_id ) {
-        return new WP_Error( 'unauthorized', 'Unauthorized', [ 'status' => 401 ] );
-    }
+	$user_id = get_current_user_id();
+	if ( ! $user_id ) {
+		return new WP_Error( 'unauthorized', __( 'Unauthorized', 'init-user-engine' ), array( 'status' => 401 ) );
+	}
 
-    $data = $request->get_json_params();
+	$user_info = get_userdata( $user_id );
+	if ( ! $user_info ) {
+		return new WP_Error( 'unauthorized', __( 'Unauthorized', 'init-user-engine' ), array( 'status' => 401 ) );
+	}
 
-    $honeypot = sanitize_text_field( $data['iue_hp'] ?? '' );
-    if ( ! empty( $honeypot ) ) {
-        return new WP_Error( 'spam_detected', __( 'Spam detected.', 'init-user-engine' ), [ 'status' => 400 ] );
-    }
+	$rate = init_plugin_suite_user_engine_profile_rate_limit( $user_id );
+	if ( is_wp_error( $rate ) ) {
+		return $rate;
+	}
 
-    $user_info = get_userdata( $user_id );
+	$data = $request->get_json_params();
 
-    // Giữ khoảng trắng hợp lệ giữa các từ, không xoá hết như trước
-    $display_name_raw = $data['display_name'] ?? '';
-    $display_name = trim( wp_strip_all_tags( $display_name_raw ) );
+	// A missing or broken JSON body must not wipe the profile.
+	if ( ! is_array( $data ) ) {
+		return new WP_Error( 'invalid_param', __( 'Invalid profile data.', 'init-user-engine' ), array( 'status' => 400 ) );
+	}
 
-    // Gộp nhiều khoảng trắng liên tiếp thành 1 khoảng trắng
-    $display_name = preg_replace( '/\s+/u', ' ', $display_name );
+	// Read every field as a string (arrays / objects are refused).
+	$fields = array( 'iue_hp', 'display_name', 'bio', 'new_password', 'current_password', 'facebook', 'twitter', 'discord', 'website', 'gender', 'dob' );
+	$raw    = array();
 
-    // Nếu sau khi sanitize mà rỗng => fallback
-    if ( $display_name === '' ) {
-        $nickname = trim( (string) get_user_meta( $user_id, 'nickname', true ) );
-        $display_name = $nickname !== '' ? $nickname : $user_info->user_login;
-    }
+	foreach ( $fields as $field ) {
+		$value = init_plugin_suite_user_engine_profile_string_param( $data, $field );
+		if ( is_wp_error( $value ) ) {
+			return $value;
+		}
+		$raw[ $field ] = $value;
+	}
 
-    $bio      = sanitize_textarea_field( $data['bio'] ?? '' );
-    $password = $data['new_password'] ?? '';
+	if ( '' !== trim( $raw['iue_hp'] ) ) {
+		return new WP_Error( 'spam_detected', __( 'Spam detected.', 'init-user-engine' ), array( 'status' => 400 ) );
+	}
 
-    $facebook = esc_url_raw( $data['facebook'] ?? '' );
-    $twitter  = esc_url_raw( $data['twitter'] ?? '' );
-    $discord  = sanitize_text_field( $data['discord'] ?? '' );
-    $website  = esc_url_raw( $data['website'] ?? '' );
-    $gender   = sanitize_key( $data['gender'] ?? '' );
+	$limits = init_plugin_suite_user_engine_get_profile_field_limits();
 
-    wp_update_user( [
-        'ID'           => $user_id,
-        'display_name' => $display_name,
-    ] );
+	// ---- Date of birth ----
+	$dob_raw = sanitize_text_field( $raw['dob'] );
+	$dob     = '';
 
-    if ( $password !== '' ) {
-        wp_set_password( $password, $user_id );
-    }
+	if ( '' !== $dob_raw ) {
+		$dob_date = DateTime::createFromFormat( '!Y-m-d', $dob_raw, wp_timezone() );
 
-    update_user_meta( $user_id, 'description', $bio );
-    update_user_meta( $user_id, 'iue_facebook', $facebook );
-    update_user_meta( $user_id, 'iue_twitter', $twitter );
-    update_user_meta( $user_id, 'iue_discord', $discord );
-    update_user_meta( $user_id, 'iue_website', $website );
-    update_user_meta( $user_id, 'iue_gender', $gender );
+		// createFromFormat() "fixes" impossible dates (2025-02-30 → 2025-03-02), so compare with the input.
+		if ( ! $dob_date || $dob_date->format( 'Y-m-d' ) !== $dob_raw ) {
+			return new WP_Error(
+				'invalid_dob',
+				__( 'Please enter a valid date of birth.', 'init-user-engine' ),
+				array(
+					'status' => 400,
+					'field'  => 'dob',
+				)
+			);
+		}
 
-    do_action( 'init_plugin_suite_user_engine_after_update_profile', $user_id, $data );
+		$today = new DateTime( 'today', wp_timezone() );
+		if ( $dob_date > $today ) {
+			return new WP_Error(
+				'dob_in_future',
+				__( 'Date of birth cannot be in the future.', 'init-user-engine' ),
+				array(
+					'status' => 400,
+					'field'  => 'dob',
+				)
+			);
+		}
 
-    return rest_ensure_response( [
-        'success' => true,
-        'data'    => [
-            'display_name' => $display_name,
-            'bio'          => $bio,
-        ],
-    ] );
+		// Refuse dates more than 120 years ago (typing mistakes).
+		$min_dob_date = ( clone $today )->modify( '-120 years' );
+		if ( $dob_date < $min_dob_date ) {
+			return new WP_Error(
+				'dob_too_old',
+				__( 'Please enter a valid date of birth.', 'init-user-engine' ),
+				array(
+					'status' => 400,
+					'field'  => 'dob',
+				)
+			);
+		}
+
+		$dob = $dob_date->format( 'Y-m-d' );
+	}
+
+	// ---- Display name ----
+	$display_name = init_plugin_suite_user_engine_normalize_display_name( $raw['display_name'] );
+
+	// Empty after cleaning: fall back to the nickname, then the login.
+	if ( '' === $display_name ) {
+		$nickname     = init_plugin_suite_user_engine_normalize_display_name( (string) get_user_meta( $user_id, 'nickname', true ) );
+		$display_name = '' !== $nickname ? $nickname : $user_info->user_login;
+	}
+
+	// Only a new name is checked, so an older, longer name never blocks saving the other fields.
+	if ( (string) $user_info->display_name !== $display_name ) {
+		$check = init_plugin_suite_user_engine_check_profile_length( $display_name, 'display_name', __( 'Display Name', 'init-user-engine' ), $limits['display_name'] );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+	}
+
+	// ---- Bio ----
+	$bio   = init_plugin_suite_user_engine_normalize_bio( $raw['bio'] );
+	$check = init_plugin_suite_user_engine_check_profile_length( $bio, 'bio', __( 'Bio', 'init-user-engine' ), $limits['bio'] );
+	if ( is_wp_error( $check ) ) {
+		return $check;
+	}
+
+	// ---- Discord ----
+	$discord = init_plugin_suite_user_engine_normalize_profile_text( $raw['discord'] );
+	$check   = init_plugin_suite_user_engine_check_profile_length( $discord, 'discord', 'Discord', $limits['discord'] );
+	if ( is_wp_error( $check ) ) {
+		return $check;
+	}
+
+	// ---- Links ----
+	$urls       = array();
+	$url_fields = array(
+		'facebook' => 'Facebook',
+		'twitter'  => 'Twitter',
+		'website'  => __( 'Website', 'init-user-engine' ),
+	);
+
+	foreach ( $url_fields as $field => $label ) {
+		$url = init_plugin_suite_user_engine_validate_profile_url( $raw[ $field ], $field, $label, $limits['url'] );
+		if ( is_wp_error( $url ) ) {
+			return $url;
+		}
+		$urls[ $field ] = $url;
+	}
+
+	// ---- Gender ----
+	$gender = sanitize_key( $raw['gender'] );
+	if ( ! in_array( $gender, init_plugin_suite_user_engine_profile_allowed_genders(), true ) ) {
+		return new WP_Error(
+			'invalid_gender',
+			__( 'Please choose a valid gender.', 'init-user-engine' ),
+			array(
+				'status' => 400,
+				'field'  => 'gender',
+			)
+		);
+	}
+
+	// ---- New password (checked now, saved last) ----
+	$password = $raw['new_password'];
+
+	if ( '' !== $password ) {
+		$check = init_plugin_suite_user_engine_validate_new_password( $password, $user_info );
+		if ( is_wp_error( $check ) ) {
+			return $check;
+		}
+
+		if ( init_plugin_suite_user_engine_requires_current_password( $user_id ) ) {
+			$check = init_plugin_suite_user_engine_verify_current_password( $user_info, $raw['current_password'] );
+			if ( is_wp_error( $check ) ) {
+				return $check;
+			}
+		}
+	}
+
+	// ---- Save display name + bio (wp_update_user runs core filters and the profile_update hook) ----
+	// Keep the per-user lock from the check to the save, so two parallel requests cannot both pass.
+	$display_name_changed     = ( (string) $user_info->display_name !== $display_name );
+	$check_display_name_limit = $display_name_changed && init_plugin_suite_user_engine_display_name_limit_applies( $user_id );
+
+	if ( $check_display_name_limit && ! init_plugin_suite_user_engine_lock_user( $user_id, 3 ) ) {
+		return init_plugin_suite_user_engine_busy_error();
+	}
+
+	try {
+		if ( $check_display_name_limit ) {
+			$check = init_plugin_suite_user_engine_check_display_name_change( $user_id, $display_name );
+			if ( is_wp_error( $check ) ) {
+				return $check;
+			}
+		}
+
+		// wp_update_user() expects slashed data.
+		$updated = wp_update_user(
+			array(
+				'ID'           => $user_id,
+				'display_name' => wp_slash( $display_name ),
+				'description'  => wp_slash( $bio ),
+			)
+		);
+	} finally {
+		if ( $check_display_name_limit ) {
+			init_plugin_suite_user_engine_unlock_user( $user_id );
+		}
+	}
+
+	if ( is_wp_error( $updated ) ) {
+		return new WP_Error( 'update_failed', __( 'Could not update profile.', 'init-user-engine' ), array( 'status' => 500 ) );
+	}
+
+	// Read back what was really saved (another filter may have changed it).
+	clean_user_cache( $user_id );
+	$saved_user   = get_userdata( $user_id );
+	$display_name = $saved_user ? $saved_user->display_name : $display_name;
+
+	// update_user_meta() unslashes its value: slash it so backslashes are kept.
+	update_user_meta( $user_id, 'iue_facebook', wp_slash( $urls['facebook'] ) );
+	update_user_meta( $user_id, 'iue_twitter', wp_slash( $urls['twitter'] ) );
+	update_user_meta( $user_id, 'iue_discord', wp_slash( $discord ) );
+	update_user_meta( $user_id, 'iue_website', wp_slash( $urls['website'] ) );
+	update_user_meta( $user_id, 'iue_gender', $gender );
+	update_user_meta( $user_id, 'iue_dob', $dob );
+
+	$response = array(
+		'display_name'     => $display_name,
+		'bio'              => $bio,
+		'password_changed' => false,
+	);
+
+	if ( '' !== $password ) {
+		$nonce = init_plugin_suite_user_engine_change_own_password( $user_id, $password );
+		if ( is_wp_error( $nonce ) ) {
+			return $nonce;
+		}
+
+		$response['password_changed'] = true;
+		$response['nonce']            = $nonce;
+	}
+
+	// Passwords are never passed to hooks.
+	$hook_data = $data;
+	unset( $hook_data['new_password'], $hook_data['current_password'] );
+
+	/**
+	 * Fires after a member saved the Edit Profile modal.
+	 *
+	 * @since 1.7.6 Passwords are removed from `$data`.
+	 *
+	 * @param int   $user_id User ID.
+	 * @param array $data    Request body (without passwords).
+	 */
+	do_action( 'init_plugin_suite_user_engine_after_update_profile', $user_id, $hook_data );
+
+	return rest_ensure_response(
+		array(
+			'success' => true,
+			'data'    => $response,
+		)
+	);
 }
